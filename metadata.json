@@ -1,0 +1,6 @@
+{
+  "name": "AttendLedger — Smart Classroom Attendance Management System",
+  "description": "University and college classroom attendance management system with role-based access, class monitor delegation, offline IndexedDB synchronization, and Excel reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
