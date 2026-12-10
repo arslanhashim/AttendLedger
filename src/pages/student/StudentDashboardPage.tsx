@@ -1,11 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
-  BookOpen,
   CalendarCheck,
   Clock,
   ShieldCheck,
-  TrendingUp,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -119,10 +117,7 @@ export function StudentDashboardPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription className="flex items-center justify-between">
-              <span>Enrolled Classes</span>
-              <BookOpen className="h-4 w-4 text-muted-foreground" />
-            </CardDescription>
+            <CardDescription>Enrolled Classes</CardDescription>
             <CardTitle className="text-2xl font-mono tabular-nums">
               {isLoading ? <Skeleton className="h-8 w-14" /> : summary?.totalEnrolledClasses ?? 0}
             </CardTitle>
@@ -134,10 +129,7 @@ export function StudentDashboardPage() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription className="flex items-center justify-between">
-              <span>Overall Attendance</span>
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-            </CardDescription>
+            <CardDescription>Overall Attendance</CardDescription>
             <CardTitle className="text-2xl font-mono tabular-nums">
               {isLoading ? (
                 <Skeleton className="h-8 w-20" />

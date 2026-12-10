@@ -40,3 +40,10 @@ export function formatDateTime(dateStr: string): string {
 export function todayIsoDate(): string {
   return format(new Date(), 'yyyy-MM-dd');
 }
+
+export function formatDisplayEmail(email?: string | null): string {
+  if (!email || email.toLowerCase().endsWith('@student.attendledger.local')) {
+    return '—';
+  }
+  return email;
+}

@@ -117,7 +117,7 @@ export interface StudentInvitation {
   id: string;
   class_id: string;
   full_name: string;
-  email: string;
+  email: string | null;
   roll_number: string;
   registration_number: string | null;
   status: 'pending' | 'claimed' | 'revoked';

@@ -1,16 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import {
-  BookOpen,
-  CalendarCheck,
-  FileSpreadsheet,
-  History,
-  Plus,
-  RefreshCw,
-  ShieldCheck,
-  TrendingUp,
-  UserPlus,
-  Users,
-} from 'lucide-react';
+import { CalendarCheck, Plus } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
   Area,
@@ -94,14 +83,11 @@ export function TeacherDashboardPage() {
         </div>
       </div>
 
-      {/* 5 Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      {/* 4 Summary KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription className="flex items-center justify-between">
-              <span>Total Classes</span>
-              <BookOpen className="h-4 w-4 text-muted-foreground" />
-            </CardDescription>
+            <CardDescription>Total Classes</CardDescription>
             <CardTitle className="text-2xl font-mono tabular-nums">
               {isLoading ? <Skeleton className="h-8 w-16" /> : summary?.totalClasses ?? 0}
             </CardTitle>
@@ -113,10 +99,7 @@ export function TeacherDashboardPage() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription className="flex items-center justify-between">
-              <span>Total Students</span>
-              <Users className="h-4 w-4 text-muted-foreground" />
-            </CardDescription>
+            <CardDescription>Total Students</CardDescription>
             <CardTitle className="text-2xl font-mono tabular-nums">
               {isLoading ? <Skeleton className="h-8 w-16" /> : summary?.totalStudents ?? 0}
             </CardTitle>
@@ -128,10 +111,7 @@ export function TeacherDashboardPage() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription className="flex items-center justify-between">
-              <span>Total Sessions</span>
-              <CalendarCheck className="h-4 w-4 text-muted-foreground" />
-            </CardDescription>
+            <CardDescription>Total Sessions</CardDescription>
             <CardTitle className="text-2xl font-mono tabular-nums">
               {isLoading ? <Skeleton className="h-8 w-16" /> : summary?.totalSessions ?? 0}
             </CardTitle>
@@ -143,10 +123,7 @@ export function TeacherDashboardPage() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription className="flex items-center justify-between">
-              <span>Average Attendance</span>
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-            </CardDescription>
+            <CardDescription>Average Attendance</CardDescription>
             <CardTitle className="text-2xl font-mono tabular-nums">
               {isLoading ? (
                 <Skeleton className="h-8 w-20" />
@@ -159,74 +136,46 @@ export function TeacherDashboardPage() {
             <p className="text-xs text-muted-foreground">Across all eligible sessions</p>
           </CardContent>
         </Card>
+      </div>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center justify-between">
-              <span>Pending Syncs</span>
-              <RefreshCw className="h-4 w-4 text-muted-foreground" />
-            </CardDescription>
-            <CardTitle className="text-2xl font-mono tabular-nums">{pendingCount}</CardTitle>
-          </CardHeader>
-          <CardContent className="flex items-center justify-between gap-2">
-            <p className="text-xs text-muted-foreground">
-              {summary?.pendingReviewSessions ?? 0} CR reviews pending
-            </p>
+      {/* Conditional Action Notice (only rendered when items need attention) */}
+      {(pendingCount > 0 || (summary?.pendingReviewSessions ?? 0) > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300/70 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25 px-4 py-3 text-xs">
+          <div className="text-amber-900 dark:text-amber-200 font-medium space-x-3">
+            {pendingCount > 0 && (
+              <span className="tabular-nums">{pendingCount} offline session(s) queued for sync</span>
+            )}
+            {(summary?.pendingReviewSessions ?? 0) > 0 && (
+              <span className="tabular-nums">
+                {summary?.pendingReviewSessions} monitor-marked session(s) awaiting review
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
             {pendingCount > 0 && (
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 px-2 text-xs"
+                className="h-7 text-xs"
                 disabled={!isOnline || isSyncing}
                 onClick={() => syncAllPending(false)}
               >
-                Sync
+                {isSyncing ? 'Syncing...' : 'Sync Queue'}
               </Button>
             )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Quick Actions Bar */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm font-semibold">Quick Actions</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => navigate('/teacher/classes')}>
-            <Plus className="h-4 w-4" />
-            Create Class
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => navigate('/teacher/students')}>
-            <UserPlus className="h-4 w-4" />
-            Add Student
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => navigate('/teacher/students?import=true')}
-          >
-            <FileSpreadsheet className="h-4 w-4" />
-            Import Students
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => navigate('/teacher/attendance')}>
-            <CalendarCheck className="h-4 w-4" />
-            Mark Attendance
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => navigate('/teacher/history')}>
-            <History className="h-4 w-4" />
-            View Attendance History
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => navigate('/teacher/reports')}>
-            <FileSpreadsheet className="h-4 w-4" />
-            Export Excel Report
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => navigate('/teacher/monitors')}>
-            <ShieldCheck className="h-4 w-4" />
-            Manage Class Monitor
-          </Button>
-        </CardContent>
-      </Card>
+            {(summary?.pendingReviewSessions ?? 0) > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={() => navigate('/teacher/history')}
+              >
+                Review Sessions
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 4 Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

@@ -5,6 +5,7 @@ import { requireAuth, requireTeacher, type AuthenticatedRequest } from '../middl
 import {
   calculateAttendancePercentage,
   compareStudentRegNo,
+  formatExportEmail,
   formatRegisterDate,
   getStatusShortCode,
   type AttendanceStatus,
@@ -508,7 +509,7 @@ router.get('/excel', requireAuth, requireTeacher, async (req: AuthenticatedReque
         stu.registration_number || stu.roll_number || 'N/A',
         stu.roll_number || 'N/A',
         stu.full_name,
-        stu.email,
+        formatExportEmail(stu.email),
         stuRecs.length,
         present,
         late,

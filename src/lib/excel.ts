@@ -9,7 +9,7 @@ export interface ParsedSpreadsheet {
 export interface ColumnMapping {
   full_name: string;
   roll_number: string;
-  email: string;
+  email?: string;
   registration_number?: string;
 }
 
@@ -30,8 +30,8 @@ export interface InvalidStudentRow {
 export function downloadImportTemplate(): void {
   const rows = [
     ['Student Name', 'Roll Number', 'Email', 'Registration Number'],
-    ['Aarav Sharma', 'CS-2024-001', 'aarav.sharma@university.edu', 'REG-2024-1001'],
-    ['Fatima Noor', 'CS-2024-002', 'fatima.noor@university.edu', 'REG-2024-1002'],
+    ['Aarav Sharma', 'BSIT24BSR01', 'aarav.sharma@university.edu', 'REG-2024-1001'],
+    ['Fatima Noor', 'BSIT24BSR02', '', ''],
   ];
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
@@ -85,14 +85,20 @@ export async function parseSpreadsheetFile(file: File): Promise<ParsedSpreadshee
 }
 
 export function guessColumnMapping(headers: string[]): ColumnMapping {
-  const findMatch = (candidates: string[]) =>
-    headers.find((h) => candidates.some((c) => h.toLowerCase().includes(c))) || '';
+  const findMatch = (candidates: string[], excludeHeader?: string) =>
+    headers.find(
+      (h) => h !== excludeHeader && candidates.some((c) => h.toLowerCase().includes(c))
+    ) || '';
+
+  const rollMatch =
+    findMatch(['roll number', 'roll no', 'roll_no', 'roll']) ||
+    findMatch(['reg. no', 'reg no', 'reg_no', 'registration']);
 
   return {
     full_name: findMatch(['student name', 'full name', 'name']),
-    roll_number: findMatch(['roll', 'roll no', 'roll number']),
+    roll_number: rollMatch,
     email: findMatch(['email', 'e-mail', 'mail']),
-    registration_number: findMatch(['registration', 'reg no', 'reg_no']),
+    registration_number: findMatch(['registration', 'reg. no', 'reg no', 'reg_no'], rollMatch),
   };
 }
 
@@ -131,18 +137,18 @@ export function validateMappedStudents(
       errors.push(`Duplicate Roll Number in file (${rollNumber})`);
     }
 
-    if (!email) {
-      errors.push('Missing Email');
-    } else if (!EMAIL_REGEX.test(email)) {
-      errors.push(`Invalid Email format (${email})`);
-    } else if (seenEmails.has(email)) {
-      errors.push(`Duplicate Email in file (${email})`);
+    if (email) {
+      if (!EMAIL_REGEX.test(email)) {
+        errors.push(`Invalid Email format (${email})`);
+      } else if (seenEmails.has(email)) {
+        errors.push(`Duplicate Email in file (${email})`);
+      }
     }
 
     if (errors.length > 0) {
       invalidRows.push({ rowNumber, raw: row, errors });
     } else {
-      seenEmails.add(email);
+      if (email) seenEmails.add(email);
       seenRolls.add(rollNumber.toLowerCase());
       validRows.push({
         rowNumber,

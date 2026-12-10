@@ -12,6 +12,7 @@ import { Label } from '../../components/ui/label';
 import { Switch } from '../../components/ui/switch';
 import { useAuth } from '../../hooks/useAuth';
 import { apiFetch } from '../../lib/api';
+import { formatDisplayEmail } from '../../lib/utils';
 
 const profileSchema = z.object({
   full_name: z.string().trim().min(2, 'Full name must be at least 2 characters'),
@@ -75,10 +76,10 @@ export function ProfileSettingsPage({ section }: { section: 'profile' | 'setting
     <div className="space-y-6 max-w-2xl">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">
-          {section === 'profile' ? 'My Profile' : 'Account Settings'}
+          {section === 'profile' ? 'My Profile' : 'Profile & Account Settings'}
         </h1>
         <p className="text-sm text-muted-foreground">
-          Manage your account details and interface preferences. Roles are locked by institutional policy.
+          Manage your profile details and interface preferences. Roles are locked by institutional policy.
         </p>
       </div>
 
@@ -100,7 +101,15 @@ export function ProfileSettingsPage({ section }: { section: 'profile' | 'setting
           <form onSubmit={handleSubmit((v) => updateMutation.mutate(v))} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="prof-email">Email Address (Read-only)</Label>
-              <Input id="prof-email" value={profile?.email || ''} disabled />
+              <Input
+                id="prof-email"
+                value={
+                  profile?.email?.endsWith('@student.attendledger.local')
+                    ? 'No personal email linked (Sign in with Roll Number)'
+                    : formatDisplayEmail(profile?.email)
+                }
+                disabled
+              />
             </div>
 
             <div className="space-y-1.5">

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, GraduationCap, Mail, Moon, Sun } from 'lucide-react';
+import { AlertCircle, Moon, Sun } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import { BrandLogo } from '../../components/BrandLogo';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';
@@ -13,7 +14,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { supabase } from '../../lib/supabase';
 
 const loginSchema = z.object({
-  email: z.string().email('Enter a valid email address'),
+  identifier: z.string().trim().min(1, 'Enter your Roll Number or Email address'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
 });
 
@@ -24,8 +25,6 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [submitting, setSubmitting] = useState(false);
   const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null);
-  const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
-  const [resending, setResending] = useState(false);
 
   const {
     register,
@@ -43,23 +42,37 @@ export function LoginPage() {
 
     setSubmitting(true);
     setAuthErrorMsg(null);
-    setUnconfirmedEmail(null);
-
-    const normalizedEmail = values.email.trim().toLowerCase();
 
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: normalizedEmail,
-        password: values.password,
+      const resp = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: values.identifier.trim(),
+          password: values.password,
+        }),
       });
 
-      if (error || !data.user) {
-        const msg = error?.message || 'Invalid email or password.';
+      const body = (await resp.json()) as {
+        error?: string;
+        session?: { access_token: string; refresh_token: string };
+      };
+
+      if (!resp.ok || !body.session) {
+        const msg = body.error || 'Invalid roll number/email or password.';
         setAuthErrorMsg(msg);
-        if (msg.toLowerCase().includes('email not confirmed')) {
-          setUnconfirmedEmail(normalizedEmail);
-        }
         toast.error(msg);
+        return;
+      }
+
+      const { error: sessionErr } = await supabase.auth.setSession({
+        access_token: body.session.access_token,
+        refresh_token: body.session.refresh_token,
+      });
+
+      if (sessionErr) {
+        setAuthErrorMsg(sessionErr.message);
+        toast.error(sessionErr.message);
         return;
       }
 
@@ -82,24 +95,6 @@ export function LoginPage() {
     }
   };
 
-  const handleResendConfirmation = async () => {
-    if (!supabase || !unconfirmedEmail) return;
-    setResending(true);
-    try {
-      const { error } = await supabase.auth.resend({
-        type: 'signup',
-        email: unconfirmedEmail,
-      });
-      if (error) {
-        toast.error(error.message);
-      } else {
-        toast.success('Confirmation email sent. Check your inbox or spam folder.');
-      }
-    } finally {
-      setResending(false);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-background flex flex-col justify-center items-center p-4">
       <div className="absolute top-4 right-4">
@@ -109,13 +104,11 @@ export function LoginPage() {
       </div>
 
       <div className="w-full max-w-md space-y-6">
-        <div className="flex flex-col items-center text-center space-y-2">
-          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <GraduationCap className="h-6 w-6" />
-          </div>
+        <div className="flex flex-col items-center text-center space-y-2.5">
+          <BrandLogo size="lg" />
           <h1 className="text-2xl font-bold tracking-tight">AttendLedger</h1>
           <p className="text-sm text-muted-foreground">
-            Smart Classroom Attendance Management System
+            Classroom Attendance &amp; Register System
           </p>
         </div>
 
@@ -123,50 +116,28 @@ export function LoginPage() {
           <CardHeader>
             <CardTitle>Sign in to your account</CardTitle>
             <CardDescription>
-              Use your university email and password to access your dashboard.
+              Students sign in with their Roll Number (or email); teachers sign in with university email.
             </CardDescription>
           </CardHeader>
           <CardContent>
             {authErrorMsg && (
-              <div className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive space-y-2">
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <p className="font-semibold">{authErrorMsg}</p>
-                    {unconfirmedEmail && (
-                      <p className="text-foreground/80">
-                        This earlier account has not been email-confirmed in Supabase yet. To sign in immediately without hitting Supabase&apos;s email rate limit, either confirm the user in Supabase Dashboard (Authentication → Users) or create a new account on the Register page (which auto-confirms securely via the server).
-                      </p>
-                    )}
-                  </div>
-                </div>
-                {unconfirmedEmail && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleResendConfirmation}
-                    disabled={resending}
-                    className="h-8 text-xs"
-                  >
-                    <Mail className="h-3.5 w-3.5" />
-                    {resending ? 'Sending...' : 'Resend Confirmation Email'}
-                  </Button>
-                )}
+              <div className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <p className="font-semibold">{authErrorMsg}</p>
               </div>
             )}
 
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="email">Email address</Label>
+                <Label htmlFor="identifier">Roll Number or Email</Label>
                 <Input
-                  id="email"
-                  type="email"
-                  placeholder="name@university.edu"
-                  {...register('email')}
+                  id="identifier"
+                  type="text"
+                  placeholder="BSITS24BSR01 or name@university.edu"
+                  {...register('identifier')}
                 />
-                {errors.email && (
-                  <p className="text-xs text-destructive">{errors.email.message}</p>
+                {errors.identifier && (
+                  <p className="text-xs text-destructive">{errors.identifier.message}</p>
                 )}
               </div>
 
@@ -197,9 +168,9 @@ export function LoginPage() {
             </form>
 
             <div className="mt-5 pt-4 border-t border-border text-center text-sm text-muted-foreground">
-              Need an account?{' '}
+              Need an account or activating your Roll Number?{' '}
               <Link to="/register" className="font-medium text-primary hover:underline">
-                Register as Teacher or Student
+                Register / Activate
               </Link>
             </div>
           </CardContent>

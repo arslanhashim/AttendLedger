@@ -88,6 +88,7 @@ router.get('/sql-scripts', (_req, res) => {
     const baseDir = path.resolve(process.cwd(), 'supabase');
     const migrationPath = path.resolve(baseDir, 'migrations', '001_initial_schema.sql');
     const grantsFixPath = path.resolve(baseDir, 'migrations', '002_grants_and_rls_fixes.sql');
+    const optionalEmailPath = path.resolve(baseDir, 'migrations', '003_optional_invitation_email.sql');
     const seedPath = path.resolve(baseDir, 'seed.sql');
 
     const migrationSql = fs.existsSync(migrationPath)
@@ -96,9 +97,12 @@ router.get('/sql-scripts', (_req, res) => {
     const grantsFixSql = fs.existsSync(grantsFixPath)
       ? fs.readFileSync(grantsFixPath, 'utf-8')
       : '';
+    const optionalEmailSql = fs.existsSync(optionalEmailPath)
+      ? fs.readFileSync(optionalEmailPath, 'utf-8')
+      : '';
     const seedSql = fs.existsSync(seedPath) ? fs.readFileSync(seedPath, 'utf-8') : '';
 
-    res.json({ migrationSql, grantsFixSql, seedSql });
+    res.json({ migrationSql, grantsFixSql, optionalEmailSql, seedSql });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load SQL scripts' });
   }

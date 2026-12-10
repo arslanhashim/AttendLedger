@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { GraduationCap } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import { BrandLogo } from '../../components/BrandLogo';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';
@@ -16,7 +16,14 @@ const registerSchema = z
   .object({
     role: z.enum(['student', 'teacher']),
     full_name: z.string().trim().min(2, 'Full name must be at least 2 characters'),
-    email: z.string().trim().email('Valid email address is required'),
+    email: z
+      .string()
+      .trim()
+      .refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), {
+        message: 'Enter a valid email address',
+      })
+      .optional()
+      .default(''),
     roll_number: z.string().trim().optional(),
     registration_number: z.string().trim().optional(),
     department: z.string().trim().optional(),
@@ -27,6 +34,13 @@ const registerSchema = z
     message: 'Passwords do not match',
     path: ['confirmPassword'],
   })
+  .refine(
+    (data) => data.role !== 'teacher' || (data.email && data.email.trim().length > 0),
+    {
+      message: 'University email is required for teacher accounts',
+      path: ['email'],
+    }
+  )
   .refine(
     (data) => data.role !== 'student' || (data.roll_number && data.roll_number.length >= 1),
     {
@@ -50,9 +64,10 @@ export function RegisterPage() {
     handleSubmit,
     formState: { errors },
   } = useForm<RegisterForm>({
-    resolver: zodResolver(registerSchema),
+    resolver: zodResolver(registerSchema) as never,
     defaultValues: {
       role: 'student',
+      email: '',
     },
   });
 
@@ -66,7 +81,7 @@ export function RegisterPage() {
 
     setSubmitting(true);
     setRegisterError(null);
-    const normalizedEmail = values.email.trim().toLowerCase();
+    const normalizedEmail = (values.email || '').trim().toLowerCase();
 
     try {
       const regResp = await fetch('/api/auth/register', {
@@ -84,8 +99,12 @@ export function RegisterPage() {
         }),
       });
 
-      const regBody = (await regResp.json()) as { error?: string };
-      if (!regResp.ok) {
+      const regBody = (await regResp.json()) as {
+        error?: string;
+        authEmail?: string;
+        activated?: boolean;
+      };
+      if (!regResp.ok || !regBody.authEmail) {
         const msg = regBody.error || 'Unable to register account.';
         setRegisterError(msg);
         toast.error(msg);
@@ -93,7 +112,7 @@ export function RegisterPage() {
       }
 
       const { error: signInErr } = await supabase.auth.signInWithPassword({
-        email: normalizedEmail,
+        email: regBody.authEmail,
         password: values.password,
       });
 
@@ -110,7 +129,11 @@ export function RegisterPage() {
         return;
       }
 
-      toast.success('Account created and signed in.');
+      toast.success(
+        regBody.activated
+          ? 'Roll number activated and signed in.'
+          : 'Account created and signed in.'
+      );
       navigate('/');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Registration failed.';
@@ -124,13 +147,11 @@ export function RegisterPage() {
   return (
     <div className="min-h-screen bg-background flex flex-col justify-center items-center p-4 py-10">
       <div className="w-full max-w-lg space-y-6">
-        <div className="flex flex-col items-center text-center space-y-2">
-          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <GraduationCap className="h-6 w-6" />
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight">Create Your Account</h1>
+        <div className="flex flex-col items-center text-center space-y-2.5">
+          <BrandLogo size="lg" />
+          <h1 className="text-2xl font-bold tracking-tight">Create or Activate Account</h1>
           <p className="text-sm text-muted-foreground">
-            Register as a university instructor or student. Pending class invitations are claimed automatically by email.
+            Students activate with their Roll Number and Full Name; teachers register with email.
           </p>
         </div>
 
@@ -177,34 +198,13 @@ export function RegisterPage() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label htmlFor="full_name">Full Name</Label>
-                  <Input id="full_name" placeholder="Dr. Ayesha Khan" {...register('full_name')} />
-                  {errors.full_name && (
-                    <p className="text-xs text-destructive">{errors.full_name.message}</p>
-                  )}
-                </div>
-
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label htmlFor="email">University Email</Label>
-                  <Input
-                    id="email"
-                    type="email"
-                    placeholder="name@university.edu"
-                    {...register('email')}
-                  />
-                  {errors.email && (
-                    <p className="text-xs text-destructive">{errors.email.message}</p>
-                  )}
-                </div>
-
                 {selectedRole === 'student' && (
                   <>
                     <div className="space-y-1.5">
-                      <Label htmlFor="roll_number">University Roll Number</Label>
+                      <Label htmlFor="roll_number">University Roll Number *</Label>
                       <Input
                         id="roll_number"
-                        placeholder="CS-2024-014"
+                        placeholder="BSITS24BSR01"
                         {...register('roll_number')}
                       />
                       {errors.roll_number && (
@@ -222,6 +222,35 @@ export function RegisterPage() {
                     </div>
                   </>
                 )}
+
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="full_name">
+                    Full Name {selectedRole === 'student' ? '(match class roster if pre-enrolled) *' : '*'}
+                  </Label>
+                  <Input
+                    id="full_name"
+                    placeholder={selectedRole === 'student' ? 'Asad Sanwal' : 'Dr. Ayesha Khan'}
+                    {...register('full_name')}
+                  />
+                  {errors.full_name && (
+                    <p className="text-xs text-destructive">{errors.full_name.message}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="email">
+                    {selectedRole === 'teacher' ? 'University Email *' : 'Email (Optional)'}
+                  </Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    placeholder="name@university.edu"
+                    {...register('email')}
+                  />
+                  {errors.email && (
+                    <p className="text-xs text-destructive">{errors.email.message}</p>
+                  )}
+                </div>
 
                 <div className="space-y-1.5 sm:col-span-2">
                   <Label htmlFor="department">Department (Optional)</Label>
@@ -250,14 +279,14 @@ export function RegisterPage() {
               </div>
 
               <Button type="submit" className="w-full" disabled={submitting}>
-                {submitting ? 'Creating Account...' : 'Create Account'}
+                {submitting ? 'Creating Account...' : selectedRole === 'student' ? 'Create / Activate Student Account' : 'Create Teacher Account'}
               </Button>
             </form>
 
             <div className="mt-5 pt-4 border-t border-border text-center text-sm text-muted-foreground">
-              Already registered?{' '}
+              Already have a password?{' '}
               <Link to="/login" className="font-medium text-primary hover:underline">
-                Sign in
+                Sign in with Roll Number or Email
               </Link>
             </div>
           </CardContent>

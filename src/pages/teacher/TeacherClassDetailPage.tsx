@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarCheck, History, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { ArrowLeft, CalendarCheck, Trash2, UserPlus } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
@@ -16,6 +16,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
 import { AttendanceRegisterMatrix } from '../../components/AttendanceRegisterMatrix';
 import { apiFetch } from '../../lib/api';
+import { formatDisplayEmail } from '../../lib/utils';
 import type { ClassItem, EnrolledStudent, StudentInvitation } from '../../types';
 
 export function TeacherClassDetailPage() {
@@ -41,6 +42,22 @@ export function TeacherClassDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['class-detail', id] });
       queryClient.invalidateQueries({ queryKey: ['classes'] });
       toast.success('Student removed from class.');
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const activatePendingMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<{ enrolledCount: number }>('/api/students/activate-pending', {
+        method: 'POST',
+        body: JSON.stringify({ class_id: id }),
+      }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['class-detail', id] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-matrix'] });
+      queryClient.invalidateQueries({ queryKey: ['classes'] });
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      toast.success(`Enrolled ${res.enrolledCount} pending student(s) into this class.`);
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -98,22 +115,6 @@ export function TeacherClassDetailPage() {
             Manage Students
           </Button>
           <Button
-            variant="outline"
-            size="sm"
-            onClick={() => navigate(`/teacher/history?classId=${cls.id}`)}
-          >
-            <History className="h-4 w-4" />
-            Class History
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => navigate(`/teacher/monitors?classId=${cls.id}`)}
-          >
-            <ShieldCheck className="h-4 w-4" />
-            Monitor
-          </Button>
-          <Button
             size="sm"
             onClick={() => navigate(`/teacher/attendance?classId=${cls.id}`)}
           >
@@ -125,9 +126,9 @@ export function TeacherClassDetailPage() {
 
       <Tabs defaultValue="register" className="space-y-4">
         <TabsList>
-          <TabsTrigger value="register">Attendance Register (Sheet View)</TabsTrigger>
+          <TabsTrigger value="register">Attendance Sheet</TabsTrigger>
           <TabsTrigger value="roster">
-            Enrolled Students ({data?.students.length || 0})
+            Roster ({data?.students.length || 0})
           </TabsTrigger>
         </TabsList>
 
@@ -186,7 +187,9 @@ export function TeacherClassDetailPage() {
                         {stu.roll_number || 'N/A'}
                       </TableCell>
                       <TableCell className="font-medium">{stu.full_name}</TableCell>
-                      <TableCell className="text-muted-foreground text-xs">{stu.email}</TableCell>
+                      <TableCell className="text-muted-foreground text-xs">
+                        {formatDisplayEmail(stu.email)}
+                      </TableCell>
                       <TableCell className="text-right font-mono tabular-nums">
                         {stu.stats?.present ?? 0}
                       </TableCell>
@@ -231,13 +234,24 @@ export function TeacherClassDetailPage() {
 
       {(data?.invitations || []).length > 0 && (
         <Card>
-          <CardHeader>
-            <CardTitle className="text-base">
-              Pending Account Claims ({data!.invitations.length})
-            </CardTitle>
-            <CardDescription>
-              Students added or imported who will be enrolled automatically upon registering with their email.
-            </CardDescription>
+          <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <CardTitle className="text-base">
+                Pending Account Claims ({data!.invitations.length})
+              </CardTitle>
+              <CardDescription>
+                Click &ldquo;Enroll All Now&rdquo; to activate these students onto your class roster and attendance sheet immediately.
+              </CardDescription>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => activatePendingMutation.mutate()}
+              disabled={activatePendingMutation.isPending}
+            >
+              {activatePendingMutation.isPending
+                ? 'Enrolling...'
+                : `Enroll All Now (${data!.invitations.length})`}
+            </Button>
           </CardHeader>
           <CardContent>
             <Table>
@@ -254,7 +268,7 @@ export function TeacherClassDetailPage() {
                   <TableRow key={inv.id}>
                     <TableCell className="font-mono text-xs">{inv.roll_number}</TableCell>
                     <TableCell className="font-medium">{inv.full_name}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{inv.email}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{inv.email || '—'}</TableCell>
                     <TableCell className="text-xs text-amber-600 dark:text-amber-400">
                       Pending Student Signup
                     </TableCell>

@@ -1,15 +1,27 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { getSupabaseAdmin } from '../config/supabase.ts';
 import { requireAuth, requireTeacher, type AuthenticatedRequest } from '../middleware/auth.ts';
 import { validateBody } from '../middleware/error.ts';
+import { buildInternalStudentEmail } from '../utils/attendance.ts';
 
 const router = Router();
 
+const optionalEmailField = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine((val) => val === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val), {
+    message: 'Invalid email address',
+  })
+  .optional()
+  .default('');
+
 const addStudentSchema = z.object({
   full_name: z.string().trim().min(2).max(120),
-  email: z.string().trim().email().toLowerCase(),
   roll_number: z.string().trim().min(1).max(50),
+  email: optionalEmailField,
   registration_number: z.string().trim().max(50).optional().default(''),
   class_id: z.string().uuid(),
   send_invite: z.boolean().optional().default(false),
@@ -22,8 +34,8 @@ const bulkImportSchema = z.object({
     .array(
       z.object({
         full_name: z.string().trim().min(2).max(120),
-        email: z.string().trim().email().toLowerCase(),
         roll_number: z.string().trim().min(1).max(50),
+        email: optionalEmailField,
         registration_number: z.string().trim().max(50).optional().default(''),
       })
     )
@@ -131,134 +143,185 @@ router.get('/', requireAuth, requireTeacher, async (req: AuthenticatedRequest, r
   }
 });
 
-async function enrollOrInviteStudent(params: {
-  teacherId: string;
+/**
+ * Roll Number is the unique student identity:
+ * - Finds an existing student by roll_number (or email if supplied)
+ * - If not registered yet, pre-creates an inactive student account with a 32-byte random secret
+ *   so the teacher can save and mark attendance immediately without waiting for student signup
+ * - Claims any matching pending student_invitations and enrolls the student immediately
+ */
+async function enrollOrCreateStudentByRoll(params: {
   classId: string;
   className: string;
   subjectName: string;
   full_name: string;
-  email: string;
   roll_number: string;
-  registration_number?: string;
-  send_invite?: boolean;
+  email?: string | null;
+  registration_number?: string | null;
 }) {
   const supabase = getSupabaseAdmin();
+  const cleanRoll = params.roll_number.trim();
+  const cleanName = params.full_name.trim();
+  const cleanEmail = params.email?.trim().toLowerCase() || null;
+  const cleanReg = params.registration_number?.trim() || null;
 
-  // 1. Check if a student profile already exists by email or roll_number
-  const { data: existingByEmail } = await supabase
+  // 1. Check if a profile already exists by roll_number first (primary unique identity)
+  const { data: existingByRoll } = await supabase
     .from('profiles')
-    .select('id, role, email, roll_number, full_name')
-    .ilike('email', params.email)
+    .select('id, role, email, roll_number, registration_number, full_name')
+    .ilike('roll_number', cleanRoll)
     .maybeSingle();
 
-  if (existingByEmail && existingByEmail.role !== 'student') {
-    return {
-      outcome: 'error' as const,
-      reason: `Email ${params.email} belongs to a non-student account.`,
-    };
-  }
+  let existingStudent = existingByRoll;
 
-  let existingStudent = existingByEmail;
-
-  if (!existingStudent) {
-    const { data: existingByRoll } = await supabase
-      .from('profiles')
-      .select('id, role, email, roll_number, full_name')
-      .eq('roll_number', params.roll_number)
-      .maybeSingle();
-
-    if (existingByRoll) {
-      if (existingByRoll.email.toLowerCase() !== params.email.toLowerCase()) {
+  if (existingStudent) {
+    if (existingStudent.role !== 'student') {
+      return {
+        outcome: 'error' as const,
+        reason: `Roll number ${cleanRoll} belongs to a non-student account.`,
+      };
+    }
+    if (cleanEmail && existingStudent.email.toLowerCase() !== cleanEmail) {
+      // Allow upgrading internal placeholder email if student didn't have a real email yet
+      if (!existingStudent.email.endsWith('@student.attendledger.local')) {
         return {
           outcome: 'error' as const,
-          reason: `Roll number ${params.roll_number} is already registered to ${existingByRoll.email}.`,
+          reason: `Roll number ${cleanRoll} is already registered to ${existingStudent.email}.`,
         };
       }
-      existingStudent = existingByRoll;
+    }
+  } else if (cleanEmail) {
+    const { data: existingByEmail } = await supabase
+      .from('profiles')
+      .select('id, role, email, roll_number, registration_number, full_name')
+      .ilike('email', cleanEmail)
+      .maybeSingle();
+
+    if (existingByEmail) {
+      if (existingByEmail.role !== 'student') {
+        return {
+          outcome: 'error' as const,
+          reason: `Email ${cleanEmail} belongs to a non-student account.`,
+        };
+      }
+      if (
+        existingByEmail.roll_number &&
+        existingByEmail.roll_number.toLowerCase() !== cleanRoll.toLowerCase()
+      ) {
+        return {
+          outcome: 'error' as const,
+          reason: `Email ${cleanEmail} is already assigned to roll number ${existingByEmail.roll_number}.`,
+        };
+      }
+      existingStudent = existingByEmail;
     }
   }
 
-  // 2. If student account exists, enroll directly (preventing duplicate enrollment)
-  if (existingStudent) {
-    const { data: existingEnrollment } = await supabase
-      .from('enrollments')
-      .select('id, status')
-      .eq('class_id', params.classId)
-      .eq('student_id', existingStudent.id)
-      .maybeSingle();
+  let studentId = existingStudent?.id || null;
+  let wasCreatedNow = false;
 
-    if (existingEnrollment && existingEnrollment.status === 'active') {
+  // 2. If no student account exists yet, create one using roll_number as identity
+  if (!studentId) {
+    const authEmail = cleanEmail || buildInternalStudentEmail(cleanRoll);
+    const tempRandomSecret = crypto.randomBytes(32).toString('hex');
+
+    const { data: created, error: createErr } = await supabase.auth.admin.createUser({
+      email: authEmail,
+      password: tempRandomSecret,
+      email_confirm: true,
+      user_metadata: {
+        role: 'student',
+        full_name: cleanName,
+        roll_number: cleanRoll,
+        registration_number: cleanReg,
+        account_activated: false,
+      },
+    });
+
+    if (createErr || !created.user) {
       return {
-        outcome: 'skipped' as const,
-        reason: `${params.email} is already enrolled in this class.`,
+        outcome: 'error' as const,
+        reason: createErr?.message || `Unable to create student record for ${cleanRoll}.`,
       };
     }
 
-    const { error: enrollErr } = await supabase.from('enrollments').upsert(
+    studentId = created.user.id;
+    wasCreatedNow = true;
+
+    const { error: profileErr } = await supabase.from('profiles').upsert(
       {
-        class_id: params.classId,
-        student_id: existingStudent.id,
-        status: 'active',
+        id: studentId,
+        full_name: cleanName,
+        email: authEmail,
+        role: 'student',
+        roll_number: cleanRoll,
+        registration_number: cleanReg,
       },
-      { onConflict: 'class_id,student_id' }
+      { onConflict: 'id' }
     );
 
-    if (enrollErr) {
-      return { outcome: 'error' as const, reason: enrollErr.message };
+    if (profileErr) {
+      return { outcome: 'error' as const, reason: profileErr.message };
     }
-
-    await supabase.from('notifications').insert({
-      user_id: existingStudent.id,
-      title: 'New Class Enrollment',
-      message: `You have been enrolled in ${params.className} (${params.subjectName}).`,
-      type: 'info',
-    });
-
-    return { outcome: 'enrolled' as const, studentId: existingStudent.id };
+  } else if (cleanReg && !existingStudent?.registration_number) {
+    await supabase
+      .from('profiles')
+      .update({ registration_number: cleanReg })
+      .eq('id', studentId)
+      .is('registration_number', null);
   }
 
-  // 3. No auth account yet: create/update claimable invitation (never create insecure passwords)
-  const { data: existingInv } = await supabase
-    .from('student_invitations')
+  // 3. Check if already actively enrolled in this class
+  const { data: existingEnrollment } = await supabase
+    .from('enrollments')
     .select('id, status')
     .eq('class_id', params.classId)
-    .or(`email.ilike.${params.email},roll_number.eq.${params.roll_number}`)
+    .eq('student_id', studentId)
     .maybeSingle();
 
-  if (existingInv && existingInv.status === 'pending') {
+  // Always mark any matching pending invitation in this class as claimed
+  await supabase
+    .from('student_invitations')
+    .update({
+      status: 'claimed',
+      claimed_user_id: studentId,
+      claimed_at: new Date().toISOString(),
+    })
+    .eq('class_id', params.classId)
+    .ilike('roll_number', cleanRoll)
+    .eq('status', 'pending');
+
+  if (existingEnrollment && existingEnrollment.status === 'active') {
     return {
       outcome: 'skipped' as const,
-      reason: `Pending invitation already exists for ${params.email} / ${params.roll_number}.`,
+      reason: `${cleanRoll} is already enrolled in this class.`,
     };
   }
 
-  const { error: invErr } = await supabase.from('student_invitations').insert({
-    class_id: params.classId,
-    invited_by: params.teacherId,
-    full_name: params.full_name,
-    email: params.email,
-    roll_number: params.roll_number,
-    registration_number: params.registration_number || null,
-    status: 'pending',
+  const { error: enrollErr } = await supabase.from('enrollments').upsert(
+    {
+      class_id: params.classId,
+      student_id: studentId,
+      status: 'active',
+    },
+    { onConflict: 'class_id,student_id' }
+  );
+
+  if (enrollErr) {
+    return { outcome: 'error' as const, reason: enrollErr.message };
+  }
+
+  await supabase.from('notifications').insert({
+    user_id: studentId,
+    title: 'New Class Enrollment',
+    message: `You have been enrolled in ${params.className} (${params.subjectName}).`,
+    type: 'info',
   });
 
-  if (invErr) {
-    return { outcome: 'error' as const, reason: invErr.message };
-  }
-
-  // Optional Supabase email invitation if requested by teacher
-  if (params.send_invite) {
-    await supabase.auth.admin.inviteUserByEmail(params.email, {
-      data: {
-        role: 'student',
-        full_name: params.full_name,
-        roll_number: params.roll_number,
-        registration_number: params.registration_number || '',
-      },
-    });
-  }
-
-  return { outcome: 'invited' as const };
+  return {
+    outcome: wasCreatedNow ? ('created' as const) : ('enrolled' as const),
+    studentId,
+  };
 }
 
 router.post(
@@ -269,7 +332,7 @@ router.post(
   async (req: AuthenticatedRequest, res, next) => {
     try {
       const supabase = getSupabaseAdmin();
-      const { class_id, full_name, email, roll_number, registration_number, send_invite } = req.body;
+      const { class_id, full_name, email, roll_number, registration_number } = req.body;
 
       const { data: cls } = await supabase
         .from('classes')
@@ -283,16 +346,14 @@ router.post(
         return;
       }
 
-      const result = await enrollOrInviteStudent({
-        teacherId: req.user!.id,
+      const result = await enrollOrCreateStudentByRoll({
         classId: class_id,
         className: cls.class_name,
         subjectName: cls.subject_name,
         full_name,
-        email,
         roll_number,
+        email,
         registration_number,
-        send_invite,
       });
 
       if (result.outcome === 'error') {
@@ -315,7 +376,7 @@ router.post(
   async (req: AuthenticatedRequest, res, next) => {
     try {
       const supabase = getSupabaseAdmin();
-      const { class_id, students, send_invites } = req.body;
+      const { class_id, students } = req.body;
 
       const { data: cls } = await supabase
         .from('classes')
@@ -330,51 +391,124 @@ router.post(
       }
 
       let enrolledCount = 0;
-      let invitedCount = 0;
+      let createdCount = 0;
       let skippedCount = 0;
       const errors: Array<{ row: number; email: string; roll_number: string; message: string }> = [];
 
       for (let idx = 0; idx < students.length; idx++) {
         const s = students[idx];
-        const result = await enrollOrInviteStudent({
-          teacherId: req.user!.id,
+        const result = await enrollOrCreateStudentByRoll({
           classId: class_id,
           className: cls.class_name,
           subjectName: cls.subject_name,
           full_name: s.full_name,
-          email: s.email,
           roll_number: s.roll_number,
+          email: s.email,
           registration_number: s.registration_number,
-          send_invite: send_invites,
         });
 
         if (result.outcome === 'enrolled') enrolledCount += 1;
-        else if (result.outcome === 'invited') invitedCount += 1;
+        else if (result.outcome === 'created') createdCount += 1;
         else if (result.outcome === 'skipped') {
           skippedCount += 1;
           errors.push({
             row: idx + 1,
-            email: s.email,
+            email: s.email || '',
             roll_number: s.roll_number,
-            message: result.reason,
+            message: result.reason || 'Already enrolled in this class.',
           });
         } else {
           errors.push({
             row: idx + 1,
-            email: s.email,
+            email: s.email || '',
             roll_number: s.roll_number,
-            message: result.reason,
+            message: result.reason || 'Unable to enroll student.',
           });
         }
       }
 
       res.json({
-        enrolledCount,
-        invitedCount,
+        enrolledCount: enrolledCount + createdCount,
+        existingEnrolledCount: enrolledCount,
+        createdCount,
+        invitedCount: 0,
         skippedCount,
         errorCount: errors.length,
         errors,
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Convert any existing pending student_invitations rows directly into active enrolled students
+router.post(
+  '/activate-pending',
+  requireAuth,
+  requireTeacher,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const supabase = getSupabaseAdmin();
+      const parsed = z
+        .object({ class_id: z.string().uuid().optional().nullable() })
+        .safeParse(req.body || {});
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid class_id.' });
+        return;
+      }
+      const classIdFilter = parsed.data.class_id || null;
+
+      let classQuery = supabase
+        .from('classes')
+        .select('id, class_name, subject_name')
+        .eq('teacher_id', req.user!.id);
+
+      if (classIdFilter) {
+        classQuery = classQuery.eq('id', classIdFilter);
+      }
+
+      const { data: teacherClasses } = await classQuery;
+      const classMap = new Map((teacherClasses || []).map((c) => [c.id, c]));
+      const classIds = Array.from(classMap.keys());
+
+      if (classIds.length === 0) {
+        res.json({ enrolledCount: 0, skippedCount: 0, errorCount: 0 });
+        return;
+      }
+
+      const { data: pendingInvs, error } = await supabase
+        .from('student_invitations')
+        .select('*')
+        .in('class_id', classIds)
+        .eq('status', 'pending');
+
+      if (error) throw error;
+
+      let enrolledCount = 0;
+      let skippedCount = 0;
+      let errorCount = 0;
+
+      for (const inv of pendingInvs || []) {
+        const cls = classMap.get(inv.class_id);
+        if (!cls) continue;
+
+        const result = await enrollOrCreateStudentByRoll({
+          classId: inv.class_id,
+          className: cls.class_name,
+          subjectName: cls.subject_name,
+          full_name: inv.full_name,
+          roll_number: inv.roll_number,
+          email: inv.email,
+          registration_number: inv.registration_number,
+        });
+
+        if (result.outcome === 'enrolled' || result.outcome === 'created') enrolledCount += 1;
+        else if (result.outcome === 'skipped') skippedCount += 1;
+        else errorCount += 1;
+      }
+
+      res.json({ enrolledCount, skippedCount, errorCount });
     } catch (err) {
       next(err);
     }

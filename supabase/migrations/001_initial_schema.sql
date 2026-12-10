@@ -52,16 +52,19 @@ CREATE TABLE IF NOT EXISTS public.student_invitations (
   class_id UUID NOT NULL REFERENCES public.classes(id) ON DELETE CASCADE,
   invited_by UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   full_name TEXT NOT NULL,
-  email TEXT NOT NULL,
+  email TEXT,
   roll_number TEXT NOT NULL,
   registration_number TEXT,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'claimed', 'revoked')),
   claimed_user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   claimed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CONSTRAINT uq_invitation_class_email UNIQUE (class_id, email),
   CONSTRAINT uq_invitation_class_roll UNIQUE (class_id, roll_number)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_invitation_class_email_nonnull
+  ON public.student_invitations (class_id, LOWER(email))
+  WHERE email IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.class_monitors (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -238,9 +241,12 @@ BEGIN
 
   -- If an invitation exists and user did not pass roll_number, inherit from invitation
   IF v_role = 'student' AND v_roll_number IS NULL THEN
-    SELECT roll_number, registration_number INTO v_roll_number, v_reg_number
+    SELECT roll_number, COALESCE(v_reg_number, registration_number)
+    INTO v_roll_number, v_reg_number
     FROM public.student_invitations
-    WHERE LOWER(email) = LOWER(NEW.email) AND status = 'pending'
+    WHERE email IS NOT NULL
+      AND LOWER(email) = LOWER(NEW.email)
+      AND status = 'pending'
     ORDER BY created_at DESC
     LIMIT 1;
   END IF;
@@ -249,13 +255,17 @@ BEGIN
   VALUES (NEW.id, v_full_name, LOWER(NEW.email), v_role, v_roll_number, v_reg_number, v_department)
   ON CONFLICT (id) DO NOTHING;
 
-  -- Claim any pending invitations matching email
+  -- Claim any pending invitations matching email or roll_number
   IF v_role = 'student' THEN
     FOR v_inv IN
       SELECT i.id, i.class_id, c.class_name, c.subject_name
       FROM public.student_invitations i
       JOIN public.classes c ON c.id = i.class_id
-      WHERE LOWER(i.email) = LOWER(NEW.email) AND i.status = 'pending'
+      WHERE i.status = 'pending'
+        AND (
+          (i.email IS NOT NULL AND LOWER(i.email) = LOWER(NEW.email))
+          OR (v_roll_number IS NOT NULL AND LOWER(i.roll_number) = LOWER(v_roll_number))
+        )
     LOOP
       INSERT INTO public.enrollments (class_id, student_id, status)
       VALUES (v_inv.class_id, NEW.id, 'active')

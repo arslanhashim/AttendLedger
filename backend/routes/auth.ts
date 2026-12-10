@@ -1,23 +1,55 @@
+import { createClient } from '@supabase/supabase-js';
 import { Router } from 'express';
 import { z } from 'zod';
+import { env } from '../config/env.ts';
 import { getSupabaseAdmin } from '../config/supabase.ts';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.ts';
 import { validateBody } from '../middleware/error.ts';
+import { buildInternalStudentEmail } from '../utils/attendance.ts';
 
 const router = Router();
 
-const registerAttempts = new Map<string, { count: number; resetAt: number }>();
+const authAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function checkRateLimit(key: string): boolean {
+  const now = Date.now();
+  const entry = authAttempts.get(key);
+  if (entry && now < entry.resetAt) {
+    if (entry.count >= 25) return false;
+    entry.count += 1;
+  } else {
+    authAttempts.set(key, { count: 1, resetAt: now + 15 * 60 * 1000 });
+  }
+  return true;
+}
+
+const loginSchema = z.object({
+  identifier: z.string().trim().min(1, 'Roll number or email is required').max(120),
+  password: z.string().min(6, 'Password must be at least 6 characters').max(128),
+});
 
 const registerSchema = z
   .object({
     role: z.enum(['teacher', 'student']),
     full_name: z.string().trim().min(2).max(120),
-    email: z.string().trim().email().toLowerCase(),
+    email: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), {
+        message: 'Enter a valid email address.',
+      })
+      .optional()
+      .default(''),
     password: z.string().min(6).max(128),
     roll_number: z.string().trim().max(50).nullable().optional(),
     registration_number: z.string().trim().max(50).nullable().optional(),
     department: z.string().trim().max(100).nullable().optional(),
   })
+  .refine(
+    (d) => d.role !== 'teacher' || (d.email && d.email.length >= 3),
+    { message: 'University email is required for teacher accounts.', path: ['email'] }
+  )
   .refine(
     (d) => d.role !== 'student' || (d.roll_number && d.roll_number.trim().length >= 1),
     { message: 'Roll number is required for student accounts.', path: ['roll_number'] }
@@ -30,31 +62,179 @@ const updateProfileSchema = z.object({
   department: z.string().trim().max(100).nullable().optional(),
 });
 
+router.post('/login', validateBody(loginSchema), async (req, res, next) => {
+  try {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`login:${ip}`)) {
+      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a few minutes.' });
+      return;
+    }
+
+    const { identifier, password } = req.body as z.infer<typeof loginSchema>;
+    const cleanIdentifier = identifier.trim();
+    const supabase = getSupabaseAdmin();
+
+    let resolvedEmail: string | null = null;
+    if (cleanIdentifier.includes('@')) {
+      resolvedEmail = cleanIdentifier.toLowerCase();
+    } else {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('email')
+        .ilike('roll_number', cleanIdentifier)
+        .maybeSingle();
+      resolvedEmail = profile?.email || null;
+    }
+
+    if (!resolvedEmail) {
+      res.status(401).json({ error: 'Invalid roll number/email or password.' });
+      return;
+    }
+
+    const authClient = createClient(env.supabaseUrl, env.supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    const { data, error } = await authClient.auth.signInWithPassword({
+      email: resolvedEmail,
+      password,
+    });
+
+    if (error || !data.session) {
+      res.status(401).json({
+        error:
+          error?.message && !error.message.toLowerCase().includes('invalid login')
+            ? error.message
+            : 'Invalid roll number/email or password.',
+      });
+      return;
+    }
+
+    res.json({ session: data.session });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/register', validateBody(registerSchema), async (req, res, next) => {
   try {
     const ip = req.ip || 'unknown';
-    const now = Date.now();
-    const entry = registerAttempts.get(ip);
-    if (entry && now < entry.resetAt) {
-      if (entry.count >= 25) {
-        res.status(429).json({ error: 'Too many registration attempts. Please try again shortly.' });
-        return;
-      }
-      entry.count += 1;
-    } else {
-      registerAttempts.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
+    if (!checkRateLimit(`register:${ip}`)) {
+      res.status(429).json({ error: 'Too many registration attempts. Please try again shortly.' });
+      return;
     }
 
     const { role, full_name, email, password, roll_number, registration_number, department } =
       req.body as z.infer<typeof registerSchema>;
 
     const supabase = getSupabaseAdmin();
+    const cleanEmail = email?.trim().toLowerCase() || '';
+    const cleanRoll = role === 'student' && roll_number ? roll_number.trim() : null;
+    const cleanReg =
+      role === 'student' && registration_number ? registration_number.trim() : null;
 
-    // Check duplicate email or roll number before auth creation
+    // If student already exists from teacher bulk import (pre-enrolled), allow first-time password activation
+    if (role === 'student' && cleanRoll) {
+      const { data: existingByRoll } = await supabase
+        .from('profiles')
+        .select('id, full_name, email, roll_number, registration_number, role')
+        .ilike('roll_number', cleanRoll)
+        .maybeSingle();
+
+      if (existingByRoll) {
+        if (existingByRoll.role !== 'student') {
+          res.status(409).json({ error: `Roll number ${cleanRoll} is unavailable.` });
+          return;
+        }
+
+        const { data: authLookup } = await supabase.auth.admin.getUserById(existingByRoll.id);
+        const isActivated = authLookup?.user?.user_metadata?.account_activated !== false;
+
+        if (isActivated) {
+          res.status(409).json({
+            error: `Roll number ${cleanRoll} is already activated. Please sign in with your Roll Number and password.`,
+          });
+          return;
+        }
+
+        // Verify student's name matches the pre-enrolled roster entry before setting password
+        const normalizeName = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+        if (normalizeName(existingByRoll.full_name) !== normalizeName(full_name)) {
+          res.status(403).json({
+            error: `Roll number ${cleanRoll} is pre-enrolled, but Full Name does not match the class roster. Enter your exact enrolled name or contact your teacher.`,
+          });
+          return;
+        }
+
+        let targetAuthEmail = existingByRoll.email;
+        if (cleanEmail && cleanEmail !== existingByRoll.email.toLowerCase()) {
+          const { data: emailConflict } = await supabase
+            .from('profiles')
+            .select('id')
+            .ilike('email', cleanEmail)
+            .neq('id', existingByRoll.id)
+            .maybeSingle();
+          if (emailConflict) {
+            res.status(409).json({ error: 'An account with this email already exists.' });
+            return;
+          }
+          targetAuthEmail = cleanEmail;
+        }
+
+        const { error: updateAuthErr } = await supabase.auth.admin.updateUserById(existingByRoll.id, {
+          password,
+          email: targetAuthEmail,
+          email_confirm: true,
+          user_metadata: {
+            ...(authLookup?.user?.user_metadata || {}),
+            role: 'student',
+            full_name: full_name.trim(),
+            roll_number: existingByRoll.roll_number || cleanRoll,
+            registration_number: cleanReg || existingByRoll.registration_number,
+            department: department?.trim() || null,
+            account_activated: true,
+          },
+        });
+
+        if (updateAuthErr) {
+          res.status(400).json({ error: updateAuthErr.message });
+          return;
+        }
+
+        await supabase
+          .from('profiles')
+          .update({
+            email: targetAuthEmail,
+            full_name: full_name.trim(),
+            registration_number: cleanReg || existingByRoll.registration_number,
+            department: department?.trim() || null,
+          })
+          .eq('id', existingByRoll.id);
+
+        res.status(200).json({
+          registered: true,
+          activated: true,
+          userId: existingByRoll.id,
+          authEmail: targetAuthEmail,
+          role: 'student',
+        });
+        return;
+      }
+    }
+
+    const authEmail =
+      cleanEmail || (cleanRoll ? buildInternalStudentEmail(cleanRoll) : '');
+
+    if (!authEmail) {
+      res.status(400).json({ error: 'Email or roll number is required.' });
+      return;
+    }
+
+    // Check duplicate email before auth creation
     const { data: existingEmail } = await supabase
       .from('profiles')
       .select('id')
-      .ilike('email', email)
+      .ilike('email', authEmail)
       .maybeSingle();
 
     if (existingEmail) {
@@ -62,25 +242,9 @@ router.post('/register', validateBody(registerSchema), async (req, res, next) =>
       return;
     }
 
-    const cleanRoll = role === 'student' && roll_number ? roll_number.trim() : null;
-    const cleanReg =
-      role === 'student' && registration_number ? registration_number.trim() : null;
-
-    if (cleanRoll) {
-      const { data: existingRoll } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('roll_number', cleanRoll)
-        .maybeSingle();
-      if (existingRoll) {
-        res.status(409).json({ error: `Roll number ${cleanRoll} is already registered.` });
-        return;
-      }
-    }
-
-    // Create confirmed Supabase Auth user on server (bypasses Supabase 2-email/hr SMTP limit)
+    // Create confirmed Supabase Auth user on server
     const { data: created, error: createErr } = await supabase.auth.admin.createUser({
-      email,
+      email: authEmail,
       password,
       email_confirm: true,
       user_metadata: {
@@ -89,6 +253,7 @@ router.post('/register', validateBody(registerSchema), async (req, res, next) =>
         roll_number: cleanRoll,
         registration_number: cleanReg,
         department: department?.trim() || null,
+        account_activated: true,
       },
     });
 
@@ -103,7 +268,7 @@ router.post('/register', validateBody(registerSchema), async (req, res, next) =>
     await supabase.from('profiles').upsert(
       {
         id: userId,
-        email,
+        email: authEmail,
         full_name,
         role,
         roll_number: cleanRoll,
@@ -114,13 +279,40 @@ router.post('/register', validateBody(registerSchema), async (req, res, next) =>
     );
 
     if (role === 'student') {
-      const { data: pendingInvs } = await supabase
-        .from('student_invitations')
-        .select('id, class_id, classes(class_name, subject_name)')
-        .ilike('email', email)
-        .eq('status', 'pending');
+      const [{ data: byEmail }, { data: byRoll }] = await Promise.all([
+        cleanEmail
+          ? supabase
+              .from('student_invitations')
+              .select('id, class_id, registration_number, classes(class_name, subject_name)')
+              .ilike('email', cleanEmail)
+              .eq('status', 'pending')
+          : Promise.resolve({ data: [] }),
+        cleanRoll
+          ? supabase
+              .from('student_invitations')
+              .select('id, class_id, registration_number, classes(class_name, subject_name)')
+              .ilike('roll_number', cleanRoll)
+              .eq('status', 'pending')
+          : Promise.resolve({ data: [] }),
+      ]);
 
-      for (const inv of pendingInvs || []) {
+      const pendingMap = new Map<
+        string,
+        { id: string; class_id: string; registration_number: string | null; classes: unknown }
+      >();
+      for (const inv of [...(byEmail || []), ...(byRoll || [])]) {
+        pendingMap.set(inv.id, inv);
+      }
+
+      for (const inv of pendingMap.values()) {
+        if (!cleanReg && inv.registration_number) {
+          await supabase
+            .from('profiles')
+            .update({ registration_number: inv.registration_number })
+            .eq('id', userId)
+            .is('registration_number', null);
+        }
+
         await supabase
           .from('enrollments')
           .upsert(
@@ -149,7 +341,7 @@ router.post('/register', validateBody(registerSchema), async (req, res, next) =>
     res.status(201).json({
       registered: true,
       userId,
-      email,
+      authEmail,
       role,
     });
   } catch (err) {
@@ -267,19 +459,36 @@ router.post('/claim-invitations', requireAuth, async (req: AuthenticatedRequest,
     }
 
     const supabase = getSupabaseAdmin();
-    const { data: pending } = await supabase
-      .from('student_invitations')
-      .select('id, class_id, roll_number, registration_number, classes(class_name, subject_name)')
-      .ilike('email', user.email)
-      .eq('status', 'pending');
+    const [{ data: byEmail }, { data: byRoll }] = await Promise.all([
+      supabase
+        .from('student_invitations')
+        .select('id, class_id, roll_number, registration_number, classes(class_name, subject_name)')
+        .ilike('email', user.email)
+        .eq('status', 'pending'),
+      user.roll_number
+        ? supabase
+            .from('student_invitations')
+            .select('id, class_id, roll_number, registration_number, classes(class_name, subject_name)')
+            .ilike('roll_number', user.roll_number)
+            .eq('status', 'pending')
+        : Promise.resolve({ data: [] }),
+    ]);
 
-    if (!pending || pending.length === 0) {
+    const pendingMap = new Map<
+      string,
+      { id: string; class_id: string; roll_number: string; registration_number: string | null; classes: unknown }
+    >();
+    for (const inv of [...(byEmail || []), ...(byRoll || [])]) {
+      pendingMap.set(inv.id, inv);
+    }
+
+    if (pendingMap.size === 0) {
       res.json({ claimedCount: 0 });
       return;
     }
 
     let claimedCount = 0;
-    for (const inv of pending) {
+    for (const inv of pendingMap.values()) {
       await supabase
         .from('enrollments')
         .upsert({ class_id: inv.class_id, student_id: user.id, status: 'active' }, { onConflict: 'class_id,student_id' });

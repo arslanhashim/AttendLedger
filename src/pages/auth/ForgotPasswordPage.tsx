@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import { BrandLogo } from '../../components/BrandLogo';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';
@@ -47,6 +48,9 @@ export function ForgotPasswordPage() {
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
       <Card className="w-full max-w-md">
         <CardHeader>
+          <div className="mb-2">
+            <BrandLogo size="md" />
+          </div>
           <CardTitle>Reset Password</CardTitle>
           <CardDescription>
             Enter your account email and we will send you a password recovery link.
@@ -77,6 +81,10 @@ export function ForgotPasswordPage() {
                 {errors.email && (
                   <p className="text-xs text-destructive">{errors.email.message}</p>
                 )}
+                <p className="text-xs text-muted-foreground">
+                  Students enrolled with Roll Number only (no personal email) can activate a first-time
+                  password on the Register page or ask their teacher for assistance.
+                </p>
               </div>
               <Button type="submit" className="w-full" disabled={submitting}>
                 {submitting ? 'Sending...' : 'Send Reset Link'}

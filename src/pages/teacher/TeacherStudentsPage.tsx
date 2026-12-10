@@ -27,7 +27,6 @@ import {
   SelectValue,
 } from '../../components/ui/select';
 import { Skeleton } from '../../components/ui/skeleton';
-import { Switch } from '../../components/ui/switch';
 import {
   Table,
   TableBody,
@@ -38,15 +37,22 @@ import {
 } from '../../components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
 import { apiFetch } from '../../lib/api';
+import { formatDisplayEmail } from '../../lib/utils';
 import type { ClassItem, StudentInvitation } from '../../types';
 
 const addStudentSchema = z.object({
   full_name: z.string().trim().min(2, 'Full name is required'),
-  email: z.string().trim().email('Valid email is required'),
   roll_number: z.string().trim().min(1, 'Roll number is required'),
+  email: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), {
+      message: 'Enter a valid email address',
+    })
+    .optional()
+    .default(''),
   registration_number: z.string().trim().optional(),
   class_id: z.string().uuid('Select a class'),
-  send_invite: z.boolean().default(false),
 });
 
 type AddStudentForm = z.infer<typeof addStudentSchema>;
@@ -116,7 +122,6 @@ export function TeacherStudentsPage() {
     resolver: zodResolver(addStudentSchema) as never,
     defaultValues: {
       class_id: initialClass !== 'all' ? initialClass : '',
-      send_invite: false,
     },
   });
 
@@ -129,16 +134,35 @@ export function TeacherStudentsPage() {
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['students'] });
       queryClient.invalidateQueries({ queryKey: ['classes'] });
+      queryClient.invalidateQueries({ queryKey: ['class-detail'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-matrix'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      if (res.outcome === 'enrolled') {
-        toast.success('Existing student account enrolled in class.');
-      } else if (res.outcome === 'invited') {
-        toast.success('Student invitation created. They will be auto-enrolled upon registration.');
+      if (res.outcome === 'enrolled' || res.outcome === 'created') {
+        toast.success('Student saved and enrolled in class.');
       } else {
-        toast.info(res.reason || 'Student already enrolled or invited.');
+        toast.info(res.reason || 'Student already enrolled in this class.');
       }
       setAddOpen(false);
       reset();
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const activatePendingMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<{ enrolledCount: number; skippedCount: number }>('/api/students/activate-pending', {
+        method: 'POST',
+        body: JSON.stringify({
+          class_id: classFilter !== 'all' ? classFilter : undefined,
+        }),
+      }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['classes'] });
+      queryClient.invalidateQueries({ queryKey: ['class-detail'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-matrix'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      toast.success(`Enrolled ${res.enrolledCount} student(s) into active class rosters.`);
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -225,17 +249,18 @@ export function TeacherStudentsPage() {
         </div>
       </div>
 
-      <Tabs defaultValue="enrolled">
-        <TabsList>
-          <TabsTrigger value="enrolled">
-            Enrolled Students ({enrolledList.length})
-          </TabsTrigger>
-          <TabsTrigger value="invitations">
-            Pending Invitations ({invitationList.length})
-          </TabsTrigger>
-        </TabsList>
+      {invitationList.length > 0 ? (
+        <Tabs defaultValue="enrolled">
+          <TabsList>
+            <TabsTrigger value="enrolled">
+              Enrolled Students ({enrolledList.length})
+            </TabsTrigger>
+            <TabsTrigger value="invitations">
+              Pending Enrollment ({invitationList.length})
+            </TabsTrigger>
+          </TabsList>
 
-        <TabsContent value="enrolled">
+          <TabsContent value="enrolled">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Active Class Enrollments</CardTitle>
@@ -274,7 +299,7 @@ export function TeacherStudentsPage() {
                         </TableCell>
                         <TableCell className="font-medium">{row.profiles?.full_name}</TableCell>
                         <TableCell className="text-xs text-muted-foreground">
-                          {row.profiles?.email}
+                          {formatDisplayEmail(row.profiles?.email)}
                         </TableCell>
                         <TableCell className="font-mono text-xs text-muted-foreground">
                           {row.profiles?.registration_number || '-'}
@@ -305,11 +330,24 @@ export function TeacherStudentsPage() {
 
         <TabsContent value="invitations">
           <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Pending Student Account Claims</CardTitle>
-              <CardDescription>
-                Students without an existing account are queued here securely and enrolled automatically when they register with their matching email.
-              </CardDescription>
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <CardTitle className="text-base">Pending Student Account Claims</CardTitle>
+                <CardDescription>
+                  Click &ldquo;Enroll Pending Students Now&rdquo; to convert any pending rows into active class members immediately using their Roll Number.
+                </CardDescription>
+              </div>
+              {invitationList.length > 0 && (
+                <Button
+                  size="sm"
+                  onClick={() => activatePendingMutation.mutate()}
+                  disabled={activatePendingMutation.isPending}
+                >
+                  {activatePendingMutation.isPending
+                    ? 'Enrolling...'
+                    : `Enroll Pending Students Now (${invitationList.length})`}
+                </Button>
+              )}
             </CardHeader>
             <CardContent>
               {invitationList.length === 0 ? (
@@ -332,7 +370,7 @@ export function TeacherStudentsPage() {
                       <TableRow key={inv.id}>
                         <TableCell className="font-mono text-xs">{inv.roll_number}</TableCell>
                         <TableCell className="font-medium">{inv.full_name}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{inv.email}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{inv.email || '—'}</TableCell>
                         <TableCell className="text-xs">
                           {inv.classes?.class_code} · {inv.classes?.subject_name}
                         </TableCell>
@@ -356,6 +394,75 @@ export function TeacherStudentsPage() {
           </Card>
         </TabsContent>
       </Tabs>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">
+              Enrolled Students ({enrolledList.length})
+            </CardTitle>
+            <CardDescription>
+              Students are uniquely identified by their University Roll Number across subjects.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {isLoading ? (
+              <div className="space-y-2">
+                <Skeleton className="h-10 w-full" />
+                <Skeleton className="h-10 w-full" />
+              </div>
+            ) : enrolledList.length === 0 ? (
+              <div className="py-10 text-center text-sm text-muted-foreground space-y-2">
+                <Users className="h-8 w-8 mx-auto text-muted-foreground" />
+                <p>No enrolled students match the current filter.</p>
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Roll Number</TableHead>
+                    <TableHead>Full Name</TableHead>
+                    <TableHead>Email</TableHead>
+                    <TableHead>Reg. Number</TableHead>
+                    <TableHead>Class / Subject</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {enrolledList.map((row) => (
+                    <TableRow key={row.id}>
+                      <TableCell className="font-mono text-xs">
+                        {row.profiles?.roll_number || 'N/A'}
+                      </TableCell>
+                      <TableCell className="font-medium">{row.profiles?.full_name}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {formatDisplayEmail(row.profiles?.email)}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {row.profiles?.registration_number || '-'}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {row.classes?.class_code} · {row.classes?.subject_name} (Sec{' '}
+                        {row.classes?.section})
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-destructive hover:text-destructive"
+                          onClick={() => removeEnrollment.mutate(row.id)}
+                          aria-label="Remove enrollment"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Individual Add Student Dialog */}
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
@@ -363,7 +470,7 @@ export function TeacherStudentsPage() {
           <DialogHeader>
             <DialogTitle>Add Student to Class</DialogTitle>
             <DialogDescription>
-              If the student already has an account, they are enrolled immediately. Otherwise, a secure claim invitation is created.
+              Save a student directly to your class roster using their Roll Number (email optional).
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit((v) => addMutation.mutate(v))} className="space-y-4">
@@ -398,7 +505,7 @@ export function TeacherStudentsPage() {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="stu_email">Email</Label>
+              <Label htmlFor="stu_email">Email (Optional)</Label>
               <Input
                 id="stu_email"
                 type="email"
@@ -412,8 +519,8 @@ export function TeacherStudentsPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="stu_roll">University Roll Number</Label>
-                <Input id="stu_roll" placeholder="CS-2024-022" {...register('roll_number')} />
+                <Label htmlFor="stu_roll">University Roll Number *</Label>
+                <Input id="stu_roll" placeholder="BSITS24BSR01" {...register('roll_number')} />
                 {errors.roll_number && (
                   <p className="text-xs text-destructive">{errors.roll_number.message}</p>
                 )}
@@ -426,17 +533,6 @@ export function TeacherStudentsPage() {
                   {...register('registration_number')}
                 />
               </div>
-            </div>
-
-            <div className="flex items-center gap-2 pt-1">
-              <Switch
-                id="single_invite"
-                checked={watch('send_invite')}
-                onCheckedChange={(val) => setValue('send_invite', val)}
-              />
-              <Label htmlFor="single_invite" className="text-xs cursor-pointer">
-                Send Supabase email invitation if student has not registered
-              </Label>
             </div>
 
             <DialogFooter>

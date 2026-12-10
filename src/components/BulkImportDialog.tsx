@@ -19,7 +19,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from './ui/select';
-import { Switch } from './ui/switch';
 import {
   Table,
   TableBody,
@@ -52,6 +51,7 @@ interface ImportResponse {
   invitedCount: number;
   skippedCount: number;
   errorCount: number;
+  migrationRequired?: boolean;
   errors: Array<{ row: number; email: string; roll_number: string; message: string }>;
 }
 
@@ -65,7 +65,6 @@ export function BulkImportDialog({ open, onOpenChange, classes, defaultClassId }
     email: '',
     registration_number: '',
   });
-  const [sendInvites, setSendInvites] = useState(false);
   const [importSummary, setImportSummary] = useState<ImportResponse | null>(null);
 
   const validation = useMemo(() => {
@@ -79,7 +78,6 @@ export function BulkImportDialog({ open, onOpenChange, classes, defaultClassId }
         method: 'POST',
         body: JSON.stringify({
           class_id: selectedClassId,
-          send_invites: sendInvites,
           students: validation.validRows.map((r) => ({
             full_name: r.full_name,
             roll_number: r.roll_number,
@@ -92,9 +90,11 @@ export function BulkImportDialog({ open, onOpenChange, classes, defaultClassId }
       setImportSummary(res);
       queryClient.invalidateQueries({ queryKey: ['students'] });
       queryClient.invalidateQueries({ queryKey: ['classes'] });
+      queryClient.invalidateQueries({ queryKey: ['class-detail'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-matrix'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       toast.success(
-        `Import complete: ${res.enrolledCount} enrolled, ${res.invitedCount} invited.`
+        `Import complete: ${res.enrolledCount} student(s) saved & enrolled.`
       );
     },
     onError: (err: Error) => toast.error(err.message),
@@ -185,7 +185,7 @@ export function BulkImportDialog({ open, onOpenChange, classes, defaultClassId }
                 {parsed ? parsed.fileName : 'Click to select Excel or CSV file'}
               </span>
               <span className="text-xs text-muted-foreground mt-1">
-                Required columns: Student Name, Roll Number, Email
+                Required columns: Student Name, Roll Number · Optional: Email, Reg. Number
               </span>
               <input
                 id="bulk-file"
@@ -205,8 +205,8 @@ export function BulkImportDialog({ open, onOpenChange, classes, defaultClassId }
                 {[
                   { key: 'full_name' as const, label: 'Student Name *' },
                   { key: 'roll_number' as const, label: 'Roll Number *' },
-                  { key: 'email' as const, label: 'Email *' },
-                  { key: 'registration_number' as const, label: 'Reg. Number' },
+                  { key: 'email' as const, label: 'Email (Optional)' },
+                  { key: 'registration_number' as const, label: 'Reg. Number (Optional)' },
                 ].map((field) => (
                   <div key={field.key} className="space-y-1">
                     <Label className="text-xs">{field.label}</Label>
@@ -235,33 +235,20 @@ export function BulkImportDialog({ open, onOpenChange, classes, defaultClassId }
                 ))}
               </div>
 
-              <div className="flex items-center justify-between pt-2">
-                <div className="flex items-center gap-4 text-xs">
-                  <span className="text-emerald-600 dark:text-emerald-400 font-medium tabular-nums">
-                    {validation.validRows.length} valid rows
-                  </span>
-                  <span className="text-muted-foreground">·</span>
-                  <span
-                    className={`font-medium tabular-nums ${
-                      validation.invalidRows.length > 0
-                        ? 'text-destructive'
-                        : 'text-muted-foreground'
-                    }`}
-                  >
-                    {validation.invalidRows.length} invalid rows
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Switch
-                    id="send-invites"
-                    checked={sendInvites}
-                    onCheckedChange={setSendInvites}
-                  />
-                  <Label htmlFor="send-invites" className="text-xs cursor-pointer">
-                    Send Supabase email invites to unclaimed students
-                  </Label>
-                </div>
+              <div className="flex items-center gap-4 pt-2 text-xs">
+                <span className="text-emerald-600 dark:text-emerald-400 font-medium tabular-nums">
+                  {validation.validRows.length} valid rows
+                </span>
+                <span className="text-muted-foreground">·</span>
+                <span
+                  className={`font-medium tabular-nums ${
+                    validation.invalidRows.length > 0
+                      ? 'text-destructive'
+                      : 'text-muted-foreground'
+                  }`}
+                >
+                  {validation.invalidRows.length} invalid rows
+                </span>
               </div>
 
               {/* Preview Table */}
@@ -299,7 +286,7 @@ export function BulkImportDialog({ open, onOpenChange, classes, defaultClassId }
                         <TableCell className="font-mono text-xs">{r.rowNumber}</TableCell>
                         <TableCell className="text-xs font-medium">{r.full_name}</TableCell>
                         <TableCell className="font-mono text-xs">{r.roll_number}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{r.email}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{r.email || '—'}</TableCell>
                         <TableCell className="text-xs text-emerald-600 dark:text-emerald-400">
                           Valid
                         </TableCell>
@@ -319,9 +306,8 @@ export function BulkImportDialog({ open, onOpenChange, classes, defaultClassId }
                 Import Summary
               </div>
               <p className="text-xs text-muted-foreground">
-                Existing Accounts Enrolled: <strong className="text-foreground">{importSummary.enrolledCount}</strong> ·
-                New Claimable Invitations: <strong className="text-foreground">{importSummary.invitedCount}</strong> ·
-                Skipped / Errors: <strong className="text-foreground">{importSummary.errorCount}</strong>
+                Saved &amp; Enrolled Immediately: <strong className="text-foreground">{importSummary.enrolledCount}</strong> ·
+                Already Enrolled / Skipped: <strong className="text-foreground">{importSummary.errorCount}</strong>
               </p>
             </div>
           )}

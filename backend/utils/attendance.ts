@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 export type AttendanceStatus = 'present' | 'absent' | 'late' | 'excused';
 
 export interface AttendanceCounts {
@@ -84,4 +86,23 @@ export function compareStudentRegNo(
   const keyA = (a.registration_number || a.roll_number || a.full_name || '').trim();
   const keyB = (b.registration_number || b.roll_number || b.full_name || '').trim();
   return keyA.localeCompare(keyB, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+export const INTERNAL_STUDENT_EMAIL_DOMAIN = 'student.attendledger.local';
+
+export function buildInternalStudentEmail(rollNumber: string): string {
+  const trimmed = rollNumber.trim().toLowerCase();
+  const slug = trimmed.replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'student';
+  const needsHash = slug !== trimmed;
+  const suffix = needsHash
+    ? `-${crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 6)}`
+    : '';
+  return `${slug}${suffix}@${INTERNAL_STUDENT_EMAIL_DOMAIN}`;
+}
+
+export function formatExportEmail(email?: string | null): string {
+  if (!email || email.toLowerCase().endsWith(`@${INTERNAL_STUDENT_EMAIL_DOMAIN}`)) {
+    return '—';
+  }
+  return email;
 }

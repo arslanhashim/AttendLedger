@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Copy, Database, Download, RefreshCw, ShieldAlert } from 'lucide-react';
 import { toast } from 'sonner';
+import { BrandLogo } from './BrandLogo';
 import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import type { SupabaseConfigStatus } from '../types';
@@ -100,13 +101,16 @@ export function SetupRequiredView({ configStatus, clientConfigured, onRetry }: P
   return (
     <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-6">
       <div className="w-full max-w-3xl space-y-6">
-        <div className="space-y-2">
-          <p className="text-xs font-medium text-primary">AttendLedger · University Attendance System</p>
+        <div className="space-y-2.5">
+          <div className="flex items-center gap-2.5">
+            <BrandLogo size="sm" />
+            <span className="text-xs font-medium text-primary">AttendLedger</span>
+          </div>
           <h1 className="text-2xl font-bold tracking-tight">
             Complete Supabase Database Setup
           </h1>
           <p className="text-sm text-muted-foreground leading-relaxed">
-            This application uses real Supabase PostgreSQL storage, Row Level Security, and Supabase Authentication. Verify the checklist items below to launch the dashboard.
+            Verify the configuration items below to launch your classroom attendance dashboard.
           </p>
         </div>
 

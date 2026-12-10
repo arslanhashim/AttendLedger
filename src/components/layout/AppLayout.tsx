@@ -7,7 +7,6 @@ import {
   ClipboardCheck,
   Clock,
   FileSpreadsheet,
-  GraduationCap,
   History,
   LayoutDashboard,
   LogOut,
@@ -17,9 +16,7 @@ import {
   Settings,
   ShieldCheck,
   Sun,
-  User,
   Users,
-  Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -29,6 +26,7 @@ import { useOfflineSync } from '../../hooks/useOfflineSync';
 import { apiFetch } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import type { NotificationItem } from '../../types';
+import { BrandLogo } from '../BrandLogo';
 import { Button } from '../ui/button';
 
 interface NavItem {
@@ -72,8 +70,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     { label: 'My Attendance', to: '/student/attendance', icon: ClipboardCheck },
     { label: 'Attendance History', to: '/student/history', icon: History },
     { label: 'Notifications', to: '/student/notifications', icon: Bell },
-    { label: 'Profile', to: '/student/profile', icon: User },
-    { label: 'Settings', to: '/student/settings', icon: Settings },
+    { label: 'Profile & Settings', to: '/student/settings', icon: Settings },
   ];
 
   const monitorNav: NavItem[] = [
@@ -98,10 +95,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     <div className="flex h-full flex-col">
       <div className="flex h-16 items-center justify-between border-b border-border px-5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <GraduationCap className="h-4 w-4" />
-          </div>
-          <span className="font-semibold tracking-tight text-foreground truncate">
+          <BrandLogo size="sm" />
+          <span className="font-semibold tracking-tight text-foreground truncate font-[var(--font-display)]">
             AttendLedger
           </span>
         </div>
@@ -242,34 +237,26 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {/* Real Offline/Online & Pending Sync Indicator */}
-            <div className="flex items-center gap-2 text-xs">
-              {isOnline ? (
-                <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-medium whitespace-nowrap">
-                  <Wifi className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Online</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-400 font-medium whitespace-nowrap">
-                  <WifiOff className="h-3.5 w-3.5" />
-                  <span>Offline</span>
-                </span>
-              )}
+          <div className="flex items-center gap-2 shrink-0">
+            {!isOnline && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 font-medium whitespace-nowrap pr-1">
+                <WifiOff className="h-3.5 w-3.5" />
+                <span>Offline</span>
+              </span>
+            )}
 
-              {pendingCount > 0 && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => syncAllPending(false)}
-                  disabled={!isOnline || isSyncing}
-                  className="h-8 text-xs tabular-nums"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                  Sync ({pendingCount})
-                </Button>
-              )}
-            </div>
+            {pendingCount > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => syncAllPending(false)}
+                disabled={!isOnline || isSyncing}
+                className="h-8 text-xs tabular-nums"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                Sync ({pendingCount})
+              </Button>
+            )}
 
             <Button
               variant="ghost"
@@ -279,23 +266,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               className="h-9 w-9"
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
-
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() =>
-                navigate(
-                  profile?.role === 'teacher' ? '/teacher/notifications' : '/student/notifications'
-                )
-              }
-              aria-label="Notifications"
-              className="relative h-9 w-9"
-            >
-              <Bell className="h-4 w-4" />
-              {unreadCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-primary" />
-              )}
             </Button>
           </div>
         </header>
