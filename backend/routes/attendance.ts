@@ -384,6 +384,117 @@ router.patch(
   }
 );
 
+const editCellSchema = z.object({
+  session_id: z.string().uuid(),
+  student_id: z.string().uuid(),
+  status: z.enum(['present', 'absent', 'late', 'excused']),
+  reason: z.string().trim().min(2).max(300).optional().default('Updated from attendance register'),
+});
+
+router.patch(
+  '/cell',
+  requireAuth,
+  requireTeacher,
+  validateBody(editCellSchema),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const supabase = getSupabaseAdmin();
+      const { session_id, student_id, status, reason } = req.body;
+
+      const { data: session } = await supabase
+        .from('attendance_sessions')
+        .select('id, class_id, attendance_date, classes!inner(teacher_id, class_name)')
+        .eq('id', session_id)
+        .single();
+
+      const cls = session?.classes as unknown as { teacher_id: string; class_name: string } | undefined;
+      if (!session || cls?.teacher_id !== req.user!.id) {
+        res.status(404).json({ error: 'Attendance session not found or access denied.' });
+        return;
+      }
+
+      const { data: enrolled } = await supabase
+        .from('enrollments')
+        .select('id')
+        .eq('class_id', session.class_id)
+        .eq('student_id', student_id)
+        .eq('status', 'active')
+        .maybeSingle();
+
+      if (!enrolled) {
+        res.status(400).json({ error: 'Student is not actively enrolled in this class.' });
+        return;
+      }
+
+      const { data: existing } = await supabase
+        .from('attendance_records')
+        .select('id, status')
+        .eq('session_id', session_id)
+        .eq('student_id', student_id)
+        .maybeSingle();
+
+      if (existing && existing.status === status) {
+        res.json({ record: existing });
+        return;
+      }
+
+      if (existing) {
+        const { data: updated, error } = await supabase
+          .from('attendance_records')
+          .update({ status })
+          .eq('id', existing.id)
+          .select('*')
+          .single();
+
+        if (error) throw error;
+
+        await supabase.from('attendance_audit_logs').insert({
+          attendance_record_id: existing.id,
+          changed_by: req.user!.id,
+          old_status: existing.status,
+          new_status: status,
+          reason,
+        });
+
+        await supabase.from('notifications').insert({
+          user_id: student_id,
+          title: 'Attendance Updated',
+          message: `Your attendance record for ${cls.class_name} (${session.attendance_date}) was updated from ${existing.status} to ${status}.`,
+          type: 'info',
+        });
+
+        res.json({ record: updated });
+        return;
+      }
+
+      const { data: inserted, error: insertErr } = await supabase
+        .from('attendance_records')
+        .insert({
+          session_id,
+          class_id: session.class_id,
+          student_id,
+          status,
+        })
+        .select('*')
+        .single();
+
+      if (insertErr) throw insertErr;
+
+      await supabase.from('attendance_audit_logs').insert({
+        attendance_record_id: inserted.id,
+        changed_by: req.user!.id,
+        old_status: null,
+        new_status: status,
+        reason,
+      });
+
+      res.json({ record: inserted });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 router.patch(
   '/records/:recordId',
   requireAuth,

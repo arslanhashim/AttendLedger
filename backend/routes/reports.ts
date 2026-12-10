@@ -1,7 +1,12 @@
 import { Router } from 'express';
 import { getSupabaseAdmin } from '../config/supabase.ts';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.ts';
-import { calculateAttendancePercentage, type AttendanceStatus } from '../utils/attendance.ts';
+import {
+  calculateAttendancePercentage,
+  compareStudentRegNo,
+  formatRegisterDate,
+  type AttendanceStatus,
+} from '../utils/attendance.ts';
 
 const router = Router();
 
@@ -398,6 +403,181 @@ router.get('/history', requireAuth, async (req: AuthenticatedRequest, res, next)
         total: sorted.length,
         percentage: calculateAttendancePercentage(present, late, sorted.length, excused),
       },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Class Attendance Register Matrix (S# | Reg. No. | Student Name | Date Columns | Present | Absent | Leave | Late | %)
+router.get('/matrix', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const user = req.user!;
+    const supabase = getSupabaseAdmin();
+    const classId = typeof req.query.classId === 'string' ? req.query.classId : '';
+    const reportType = typeof req.query.reportType === 'string' ? req.query.reportType : 'complete';
+    const studentId = typeof req.query.studentId === 'string' ? req.query.studentId : '';
+    const date = typeof req.query.date === 'string' ? req.query.date : '';
+    const month = typeof req.query.month === 'string' ? req.query.month : '';
+    const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : '';
+    const endDate = typeof req.query.endDate === 'string' ? req.query.endDate : '';
+
+    if (!classId) {
+      res.status(400).json({ error: 'classId is required.' });
+      return;
+    }
+
+    const { data: cls } = await supabase
+      .from('classes')
+      .select('id, teacher_id, class_name, subject_name, class_code, semester, academic_year, section, attendance_threshold')
+      .eq('id', classId)
+      .single();
+
+    if (!cls) {
+      res.status(404).json({ error: 'Class not found.' });
+      return;
+    }
+
+    const isOwner = user.role === 'teacher' && cls.teacher_id === user.id;
+    let isMonitor = false;
+    if (!isOwner) {
+      const { data: monitor } = await supabase
+        .from('class_monitors')
+        .select('id')
+        .eq('class_id', classId)
+        .eq('student_id', user.id)
+        .eq('is_active', true)
+        .maybeSingle();
+      isMonitor = Boolean(monitor);
+    }
+
+    if (!isOwner && !isMonitor) {
+      res.status(403).json({ error: 'Access denied to class attendance register.' });
+      return;
+    }
+
+    const { data: enrollments } = await supabase
+      .from('enrollments')
+      .select(
+        `
+        student_id,
+        profiles!enrollments_student_id_fkey ( id, full_name, roll_number, registration_number, email )
+      `
+      )
+      .eq('class_id', classId)
+      .eq('status', 'active');
+
+    let sessionQuery = supabase
+      .from('attendance_sessions')
+      .select('id, attendance_date, marked_by_role, status, notes')
+      .eq('class_id', classId)
+      .order('attendance_date', { ascending: true });
+
+    if (reportType === 'daily' && date) {
+      sessionQuery = sessionQuery.eq('attendance_date', date);
+    } else if (reportType === 'monthly' && month && /^\d{4}-\d{2}$/.test(month)) {
+      const [y, m] = month.split('-').map(Number);
+      const lastDay = new Date(y, m, 0).getDate();
+      sessionQuery = sessionQuery
+        .gte('attendance_date', `${month}-01`)
+        .lte('attendance_date', `${month}-${String(lastDay).padStart(2, '0')}`);
+    } else if (reportType === 'custom' && startDate && endDate) {
+      sessionQuery = sessionQuery
+        .gte('attendance_date', startDate)
+        .lte('attendance_date', endDate);
+    }
+
+    const { data: sessions } = await sessionQuery;
+    const sessionList = (sessions || []).map((s) => {
+      const { dateLabel, dayLabel } = formatRegisterDate(s.attendance_date);
+      return {
+        id: s.id,
+        attendance_date: s.attendance_date,
+        dateLabel,
+        dayLabel,
+        marked_by_role: s.marked_by_role as 'teacher' | 'monitor',
+        status: s.status,
+        notes: s.notes || null,
+      };
+    });
+
+    const sessionIds = sessionList.map((s) => s.id);
+    let records: Array<{ id: string; session_id: string; student_id: string; status: AttendanceStatus }> = [];
+
+    if (sessionIds.length > 0) {
+      let recQuery = supabase
+        .from('attendance_records')
+        .select('id, session_id, student_id, status')
+        .in('session_id', sessionIds);
+      if (reportType === 'student' && studentId) {
+        recQuery = recQuery.eq('student_id', studentId);
+      }
+      const { data: recs } = await recQuery;
+      records = (recs || []) as Array<{
+        id: string;
+        session_id: string;
+        student_id: string;
+        status: AttendanceStatus;
+      }>;
+    }
+
+    const students = (enrollments || [])
+      .map(
+        (e) =>
+          e.profiles as unknown as {
+            id: string;
+            full_name: string;
+            roll_number: string | null;
+            registration_number: string | null;
+            email: string;
+          }
+      )
+      .filter((s) => (reportType === 'student' && studentId ? s.id === studentId : true))
+      .sort(compareStudentRegNo);
+
+    const threshold = Number(cls.attendance_threshold || 75);
+    const rows = students.map((stu, idx) => {
+      const stuRecs = records.filter((r) => r.student_id === stu.id);
+      const marks: Record<string, { recordId: string; status: AttendanceStatus }> = {};
+      for (const r of stuRecs) {
+        marks[r.session_id] = { recordId: r.id, status: r.status };
+      }
+
+      const presentCount = stuRecs.filter((r) => r.status === 'present').length;
+      const absentCount = stuRecs.filter((r) => r.status === 'absent').length;
+      const lateCount = stuRecs.filter((r) => r.status === 'late').length;
+      const leaveCount = stuRecs.filter((r) => r.status === 'excused').length;
+      const percentage = calculateAttendancePercentage(
+        presentCount,
+        lateCount,
+        stuRecs.length,
+        leaveCount
+      );
+
+      return {
+        serialNumber: idx + 1,
+        studentId: stu.id,
+        regNo: stu.registration_number || stu.roll_number || 'N/A',
+        rollNumber: stu.roll_number,
+        registrationNumber: stu.registration_number,
+        studentName: stu.full_name,
+        email: stu.email,
+        marks,
+        presentCount,
+        absentCount,
+        lateCount,
+        leaveCount,
+        totalMarked: stuRecs.length,
+        percentage,
+        belowThreshold: stuRecs.length > 0 && percentage < threshold,
+      };
+    });
+
+    res.json({
+      classInfo: cls,
+      canEdit: isOwner,
+      sessions: sessionList,
+      rows,
     });
   } catch (err) {
     next(err);

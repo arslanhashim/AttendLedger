@@ -13,6 +13,8 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
+import { AttendanceRegisterMatrix } from '../../components/AttendanceRegisterMatrix';
 import { apiFetch } from '../../lib/api';
 import type { ClassItem, EnrolledStudent, StudentInvitation } from '../../types';
 
@@ -121,16 +123,33 @@ export function TeacherClassDetailPage() {
         </div>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">
+      <Tabs defaultValue="register" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="register">Attendance Register (Sheet View)</TabsTrigger>
+          <TabsTrigger value="roster">
             Enrolled Students ({data?.students.length || 0})
-          </CardTitle>
-          <CardDescription>
-            Attendance percentage calculated as (Present + Late) / (Total - Excused) × 100
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="register">
+          <Card>
+            <CardContent className="pt-5">
+              <AttendanceRegisterMatrix classId={cls.id} />
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="roster" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">
+                Enrolled Students ({data?.students.length || 0})
+              </CardTitle>
+              <CardDescription>
+                Attendance percentage calculated as (Present + Late) / (Total - Excused) × 100
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
           {(data?.students || []).length === 0 ? (
             <div className="py-8 text-center text-sm text-muted-foreground space-y-3">
               <p>No students enrolled in this class yet.</p>
@@ -246,6 +265,8 @@ export function TeacherClassDetailPage() {
           </CardContent>
         </Card>
       )}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

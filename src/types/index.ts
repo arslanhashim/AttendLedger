@@ -222,10 +222,57 @@ export interface NotificationItem {
 
 export interface SupabaseConfigStatus {
   supabaseUrlConfigured: boolean;
+  supabaseUrlValid?: boolean;
+  supabaseHost?: string | null;
   supabaseAnonKeyConfigured: boolean;
   serviceRoleConfigured: boolean;
   serviceRoleValid?: boolean;
   ready: boolean;
   schemaReady: boolean;
   dbError: string | null;
+}
+
+export interface AttendanceMatrixSession {
+  id: string;
+  attendance_date: string;
+  dateLabel: string;
+  dayLabel: string;
+  marked_by_role: 'teacher' | 'monitor';
+  status: SessionStatus;
+  notes: string | null;
+}
+
+export interface AttendanceMatrixRow {
+  serialNumber: number;
+  studentId: string;
+  regNo: string;
+  rollNumber: string | null;
+  registrationNumber: string | null;
+  studentName: string;
+  email: string;
+  marks: Record<string, { recordId: string; status: AttendanceStatus }>;
+  presentCount: number;
+  absentCount: number;
+  lateCount: number;
+  leaveCount: number;
+  totalMarked: number;
+  percentage: number;
+  belowThreshold: boolean;
+}
+
+export interface AttendanceMatrixResponse {
+  classInfo: {
+    id: string;
+    teacher_id: string;
+    class_name: string;
+    subject_name: string;
+    class_code: string;
+    semester: string;
+    academic_year: string;
+    section: string;
+    attendance_threshold: number;
+  };
+  canEdit: boolean;
+  sessions: AttendanceMatrixSession[];
+  rows: AttendanceMatrixRow[];
 }

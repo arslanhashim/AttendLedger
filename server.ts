@@ -1,7 +1,10 @@
+import dns from 'node:dns';
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { env } from './backend/config/env.ts';
+
+dns.setDefaultResultOrder('ipv4first');
 import { errorHandler } from './backend/middleware/error.ts';
 import attendanceRoutes from './backend/routes/attendance.ts';
 import authRoutes from './backend/routes/auth.ts';

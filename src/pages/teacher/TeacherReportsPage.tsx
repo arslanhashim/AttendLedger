@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../components/ui/select';
+import { AttendanceRegisterMatrix } from '../../components/AttendanceRegisterMatrix';
 import { apiDownloadBlob, apiFetch } from '../../lib/api';
 import { todayIsoDate } from '../../lib/utils';
 import type { ClassItem, EnrolledStudent } from '../../types';
@@ -122,7 +123,7 @@ export function TeacherReportsPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Reports & Excel Exports</h1>
         <p className="text-sm text-muted-foreground">
-          Generate formatted SheetJS (.xlsx) workbooks with separate Summary, Date Matrix, and Session Logs worksheets.
+          Preview your formatted class attendance register and download color-coded Excel (.xlsx) workbooks with Attendance, Summary, and Session Logs sheets.
         </p>
       </div>
 
@@ -254,6 +255,29 @@ export function TeacherReportsPage() {
           </CardContent>
         </Card>
       </div>
+
+      {classId && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Live Excel Register Preview</CardTitle>
+            <CardDescription>
+              The downloaded <code className="font-mono text-xs">.xlsx</code> workbook matches this layout with frozen columns, rotated class dates, color-coded P/A/L/LV marks, and automatic totals.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <AttendanceRegisterMatrix
+              classId={classId}
+              reportType={reportType}
+              studentId={studentId || undefined}
+              date={date}
+              month={month}
+              startDate={startDate}
+              endDate={endDate}
+              showExportButton={false}
+            />
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

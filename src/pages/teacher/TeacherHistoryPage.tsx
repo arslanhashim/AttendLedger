@@ -32,6 +32,7 @@ import {
   TableRow,
 } from '../../components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
+import { AttendanceRegisterMatrix } from '../../components/AttendanceRegisterMatrix';
 import { apiFetch } from '../../lib/api';
 import { formatDateTime, formatDisplayDate } from '../../lib/utils';
 import type {
@@ -273,13 +274,44 @@ export function TeacherHistoryPage() {
         </div>
       )}
 
-      <Tabs defaultValue="records">
+      <Tabs defaultValue="register">
         <TabsList>
+          <TabsTrigger value="register">Attendance Register (Sheet View)</TabsTrigger>
           <TabsTrigger value="records">Student Records ({filteredRecords.length})</TabsTrigger>
           <TabsTrigger value="sessions">
             Sessions & Monitor Review ({(sessionsData?.sessions || []).length})
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="register">
+          <Card>
+            <CardContent className="pt-5">
+              {classId === 'all' ? (
+                (classesData?.classes || []).length > 0 ? (
+                  <AttendanceRegisterMatrix
+                    classId={classesData!.classes[0].id}
+                    month={month || undefined}
+                    startDate={startDate || undefined}
+                    endDate={endDate || undefined}
+                    reportType={month ? 'monthly' : startDate && endDate ? 'custom' : 'complete'}
+                  />
+                ) : (
+                  <div className="py-10 text-center text-sm text-muted-foreground">
+                    Create a class first to view its attendance register.
+                  </div>
+                )
+              ) : (
+                <AttendanceRegisterMatrix
+                  classId={classId}
+                  month={month || undefined}
+                  startDate={startDate || undefined}
+                  endDate={endDate || undefined}
+                  reportType={month ? 'monthly' : startDate && endDate ? 'custom' : 'complete'}
+                />
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
 
         <TabsContent value="records">
           <Card>

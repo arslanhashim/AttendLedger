@@ -45,3 +45,43 @@ export function summarizeRecords(records: Array<{ status: AttendanceStatus }>): 
 
   return counts;
 }
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+export function formatRegisterDate(isoDate: string): { dateLabel: string; dayLabel: string } {
+  const parsed = new Date(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) {
+    return { dateLabel: isoDate, dayLabel: '' };
+  }
+  const dd = String(parsed.getUTCDate()).padStart(2, '0');
+  const mmm = SHORT_MONTHS[parsed.getUTCMonth()];
+  const yy = String(parsed.getUTCFullYear()).slice(-2);
+  const dayLabel = SHORT_DAYS[parsed.getUTCDay()];
+  return {
+    dateLabel: `${dd}-${mmm}-${yy}`,
+    dayLabel,
+  };
+}
+
+export function getStatusShortCode(status: AttendanceStatus): 'P' | 'A' | 'L' | 'LV' {
+  switch (status) {
+    case 'present':
+      return 'P';
+    case 'absent':
+      return 'A';
+    case 'late':
+      return 'L';
+    case 'excused':
+      return 'LV';
+  }
+}
+
+export function compareStudentRegNo(
+  a: { registration_number?: string | null; roll_number?: string | null; full_name?: string },
+  b: { registration_number?: string | null; roll_number?: string | null; full_name?: string }
+): number {
+  const keyA = (a.registration_number || a.roll_number || a.full_name || '').trim();
+  const keyB = (b.registration_number || b.roll_number || b.full_name || '').trim();
+  return keyA.localeCompare(keyB, undefined, { numeric: true, sensitivity: 'base' });
+}

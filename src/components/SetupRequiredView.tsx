@@ -62,7 +62,15 @@ export function SetupRequiredView({ configStatus, clientConfigured, onRetry }: P
     },
     {
       label: 'Server Supabase URL & Anon Key (SUPABASE_URL, SUPABASE_ANON_KEY)',
-      ok: Boolean(configStatus?.supabaseUrlConfigured && configStatus?.supabaseAnonKeyConfigured),
+      ok: Boolean(
+        configStatus?.supabaseUrlConfigured &&
+          configStatus?.supabaseUrlValid !== false &&
+          configStatus?.supabaseAnonKeyConfigured
+      ),
+      warnText:
+        configStatus?.supabaseUrlConfigured && configStatus?.supabaseUrlValid === false
+          ? 'Invalid URL format (must start with https://)'
+          : undefined,
     },
     {
       label: 'Server Service Role Key (SUPABASE_SERVICE_ROLE_KEY)',
@@ -78,9 +86,16 @@ export function SetupRequiredView({ configStatus, clientConfigured, onRetry }: P
     },
   ];
 
-  const isPermissionDenied = Boolean(
-    configStatus?.dbError?.toLowerCase().includes('permission denied')
-  );
+  const dbErrorLower = (configStatus?.dbError || '').toLowerCase();
+  const isPermissionDenied = dbErrorLower.includes('permission denied');
+  const isNetworkFailure =
+    dbErrorLower.includes('fetch failed') ||
+    dbErrorLower.includes('enotfound') ||
+    dbErrorLower.includes('etimedout') ||
+    dbErrorLower.includes('econnrefused') ||
+    dbErrorLower.includes('err_address_invalid') ||
+    dbErrorLower.includes('certificate') ||
+    dbErrorLower.includes('network');
 
   return (
     <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-6">
@@ -126,13 +141,36 @@ export function SetupRequiredView({ configStatus, clientConfigured, onRetry }: P
               </div>
             ))}
 
-            {configStatus?.dbError && configStatus.ready && !configStatus.schemaReady && (
-              <div className="rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+            {configStatus?.dbError && !configStatus.schemaReady && (
+              <div className="rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
                 <p className="font-semibold">Database diagnostic: {configStatus.dbError}</p>
+                {configStatus.supabaseHost && (
+                  <p className="font-mono text-[11px] opacity-90">
+                    Target Supabase host: {configStatus.supabaseHost}
+                  </p>
+                )}
                 {isPermissionDenied && (
                   <p>
                     Your tables exist, but Supabase API roles (<code className="font-mono">service_role</code> / <code className="font-mono">authenticated</code>) are missing SQL <code className="font-mono">GRANT</code> permissions on <code className="font-mono">public</code>. Copy and run <code className="font-mono">002_grants_and_rls_fixes.sql</code> in your Supabase SQL Editor, then click Re-check Connection.
                   </p>
+                )}
+                {isNetworkFailure && (
+                  <div className="space-y-1 pt-0.5">
+                    <p className="font-medium">
+                      Your local Node server could not reach Supabase over HTTPS:
+                    </p>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      <li>
+                        Verify <code className="font-mono">SUPABASE_URL</code> and <code className="font-mono">VITE_SUPABASE_URL</code> in <code className="font-mono">.env</code> match <code className="font-mono">https://&lt;project-ref&gt;.supabase.co</code> with no typos or extra characters.
+                      </li>
+                      <li>
+                        If your network/ISP has DNS or IPv6 issues (such as <code className="font-mono">ENOTFOUND</code> or <code className="font-mono">ERR_ADDRESS_INVALID</code>), set your DNS to <code className="font-mono">1.1.1.1</code> or <code className="font-mono">8.8.8.8</code>, or disconnect any blocking VPN/proxy.
+                      </li>
+                      <li>
+                        Check that your Supabase project is active (not paused) in the Supabase Dashboard, then restart <code className="font-mono">npm run dev</code> after updating <code className="font-mono">.env</code>.
+                      </li>
+                    </ul>
+                  </div>
                 )}
               </div>
             )}

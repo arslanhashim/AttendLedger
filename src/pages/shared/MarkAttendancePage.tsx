@@ -71,8 +71,12 @@ export function MarkAttendancePage({ mode }: { mode: 'teacher' | 'monitor' }) {
   const [searchParams] = useSearchParams();
 
   const initialClassId = searchParams.get('classId') || '';
+  const initialDateParam = searchParams.get('date') || '';
+  const initialDate = /^\d{4}-\d{2}-\d{2}$/.test(initialDateParam)
+    ? initialDateParam
+    : todayIsoDate();
   const [selectedClassId, setSelectedClassId] = useState(initialClassId);
-  const [attendanceDate, setAttendanceDate] = useState(todayIsoDate());
+  const [attendanceDate, setAttendanceDate] = useState(initialDate);
   const [notes, setNotes] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | AttendanceStatus>('all');
@@ -296,6 +300,7 @@ export function MarkAttendancePage({ mode }: { mode: 'teacher' | 'monitor' }) {
     if (ok) {
       toast.success('Attendance saved locally and synchronized with Supabase.');
       queryClient.invalidateQueries({ queryKey: ['attendance-session', selectedClassId, attendanceDate] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-matrix'] });
     } else {
       toast.warning(
         'Saved locally in IndexedDB. Synchronization did not complete—preserved in sync queue.'
